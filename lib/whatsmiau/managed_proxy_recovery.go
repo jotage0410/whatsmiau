@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,10 +21,6 @@ const (
 	messageRetryTimeout      = 15 * time.Second
 	proxyRecoveryWindow      = 30 * time.Second
 )
-
-func enableManagedProxyRecovery(instanceID, key string, instances []string) bool {
-	return key != "" && instanceID != "" && (slices.Contains(instances, instanceID) || slices.Contains(instances, "*"))
-}
 
 type recoveryRouteContextKey struct{}
 
