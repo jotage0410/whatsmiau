@@ -34,11 +34,11 @@ var newsletterInviteCodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 // CanPublish are null when WhatsApp did not send viewer metadata, which is the
 // case for lookups by invite code.
 type NewsletterResponse struct {
-	Id                string  `json:"id" example:"120363144038483540@newsletter"`
+	Id                string  `json:"id" example:"120363000000000001@newsletter"`
 	Name              string  `json:"name"`
 	Description       string  `json:"description"`
-	InviteCode        string  `json:"inviteCode,omitempty" example:"0029Va4K0PZ5a245NkngBA2M"`
-	InviteURL         string  `json:"inviteUrl,omitempty" example:"https://whatsapp.com/channel/0029Va4K0PZ5a245NkngBA2M"`
+	InviteCode        string  `json:"inviteCode,omitempty" example:"0029VaExampleChannel01"`
+	InviteURL         string  `json:"inviteUrl,omitempty" example:"https://whatsapp.com/channel/0029VaExampleChannel01"`
 	PictureID         string  `json:"pictureId,omitempty"`
 	PictureURL        string  `json:"pictureUrl,omitempty"`
 	PictureDirectPath string  `json:"pictureDirectPath,omitempty"`

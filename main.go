@@ -23,10 +23,10 @@ import (
 // @version         0.3.2
 // @description     Authenticated WhatsApp API compatible with Evolution API. The specification covers the complete application route surface, including canonical routes, compatibility aliases, calls and documentation delivery.
 
-// @contact.name   Verbeux AI
-// @contact.url    https://github.com/verbeux-ai/whatsmiau
+// @contact.name   Project contributors
+// @contact.url    https://github.com/whatsmiau/whatsmiau
 
-// @license.name  MIT
+// @license.name  Elastic License 2.0
 
 // @host      localhost:8080
 // @BasePath  /

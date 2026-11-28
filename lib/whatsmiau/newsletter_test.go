@@ -52,14 +52,14 @@ func (f *fakeNewsletterClient) NewsletterToggleMute(context.Context, types.JID, 
 	return nil
 }
 
-var testNewsletterJID = types.NewJID("120363144038483540", types.NewsletterServer)
+var testNewsletterJID = types.NewJID("120363000000000001", types.NewsletterServer)
 
 func fullNewsletterMetadata(role types.NewsletterRole, mute types.NewsletterMuteState) *types.NewsletterMetadata {
 	meta := &types.NewsletterMetadata{
 		ID:    testNewsletterJID,
 		State: types.WrappedNewsletterState{Type: types.NewsletterStateActive},
 		ThreadMeta: types.NewsletterThreadMetadata{
-			InviteCode:        "0029Va4K0PZ5a245NkngBA2M",
+			InviteCode:        "0029VaExampleChannel01",
 			Name:              types.NewsletterText{Text: "Daily Deals"},
 			Description:       types.NewsletterText{Text: "Offers"},
 			SubscriberCount:   1234,
@@ -77,10 +77,10 @@ func fullNewsletterMetadata(role types.NewsletterRole, mute types.NewsletterMute
 func TestBuildNewsletterResponseMapsEveryField(t *testing.T) {
 	resp := buildNewsletterResponse(fullNewsletterMetadata(types.NewsletterRoleOwner, types.NewsletterMuteOn))
 
-	if resp.Id != "120363144038483540@newsletter" || resp.Name != "Daily Deals" || resp.Description != "Offers" {
+	if resp.Id != "120363000000000001@newsletter" || resp.Name != "Daily Deals" || resp.Description != "Offers" {
 		t.Fatalf("identity fields = %+v", resp)
 	}
-	if resp.InviteCode != "0029Va4K0PZ5a245NkngBA2M" || resp.InviteURL != "https://whatsapp.com/channel/0029Va4K0PZ5a245NkngBA2M" {
+	if resp.InviteCode != "0029VaExampleChannel01" || resp.InviteURL != "https://whatsapp.com/channel/0029VaExampleChannel01" {
 		t.Fatalf("invite fields = %q %q", resp.InviteCode, resp.InviteURL)
 	}
 	if resp.PictureID != "pic-1" || resp.PictureURL != "https://mmg.whatsapp.net/full.jpg" || resp.PictureDirectPath != "/v/full.jpg" || resp.PreviewURL != "https://mmg.whatsapp.net/preview.jpg" {
@@ -150,7 +150,7 @@ func TestBuildNewsletterResponseHandlesMissingOptionalMetadata(t *testing.T) {
 }
 
 func TestParseNewsletterInviteCodeAcceptsLinksAndCodes(t *testing.T) {
-	const code = "0029Va4K0PZ5a245NkngBA2M"
+	const code = "0029VaExampleChannel01"
 	inputs := []string{
 		code,
 		"  " + code + "  ",
@@ -177,12 +177,12 @@ func TestParseNewsletterInviteCodeRejectsOtherInputs(t *testing.T) {
 		"",
 		"   ",
 		"https://whatsapp.com/channel/",
-		"https://chat.whatsapp.com/FXMrTY552nOBFXU71Be8Zh",
-		"https://whatsapp.com/group/0029Va4K0PZ5a245NkngBA2M",
-		"https://evil.example/channel/0029Va4K0PZ5a245NkngBA2M",
-		"https://whatsapp.com.evil.example/channel/0029Va4K0PZ5a245NkngBA2M",
-		"ftp://whatsapp.com/channel/0029Va4K0PZ5a245NkngBA2M",
-		"120363144038483540@newsletter",
+		"https://chat.whatsapp.com/ExampleGroupInvite01",
+		"https://whatsapp.com/group/0029VaExampleChannel01",
+		"https://evil.example/channel/0029VaExampleChannel01",
+		"https://whatsapp.com.evil.example/channel/0029VaExampleChannel01",
+		"ftp://whatsapp.com/channel/0029VaExampleChannel01",
+		"120363000000000001@newsletter",
 		"code with spaces",
 	}
 	for _, input := range inputs {
@@ -236,11 +236,11 @@ func TestNewsletterInviteInfoUsesBareCodeAndHasNoViewer(t *testing.T) {
 	meta.ViewerMeta = nil
 	client := &fakeNewsletterClient{info: meta}
 
-	resp, err := newsletterInviteInfo(context.Background(), client, "0029Va4K0PZ5a245NkngBA2M")
+	resp, err := newsletterInviteInfo(context.Background(), client, "0029VaExampleChannel01")
 	if err != nil {
 		t.Fatalf("newsletterInviteInfo: %v", err)
 	}
-	if client.inviteKey != "0029Va4K0PZ5a245NkngBA2M" {
+	if client.inviteKey != "0029VaExampleChannel01" {
 		t.Fatalf("invite key = %q", client.inviteKey)
 	}
 	if resp.Role != nil || resp.Muted != nil {

@@ -10,11 +10,11 @@ const docTemplate = `{
         "description": "{{escape .Description}}",
         "title": "{{.Title}}",
         "contact": {
-            "name": "Verbeux AI",
-            "url": "https://github.com/verbeux-ai/whatsmiau"
+            "name": "Project contributors",
+            "url": "https://github.com/whatsmiau/whatsmiau"
         },
         "license": {
-            "name": "MIT"
+            "name": "Elastic License 2.0"
         },
         "version": "{{.Version}}"
     },
@@ -9617,7 +9617,7 @@ const docTemplate = `{
                 },
                 "newsletterJid": {
                     "type": "string",
-                    "example": "120363144038483540@newsletter"
+                    "example": "120363000000000001@newsletter"
                 }
             }
         },
@@ -9629,7 +9629,7 @@ const docTemplate = `{
             "properties": {
                 "newsletterJid": {
                     "type": "string",
-                    "example": "120363144038483540@newsletter"
+                    "example": "120363000000000001@newsletter"
                 }
             }
         },
@@ -11373,15 +11373,15 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string",
-                    "example": "120363144038483540@newsletter"
+                    "example": "120363000000000001@newsletter"
                 },
                 "inviteCode": {
                     "type": "string",
-                    "example": "0029Va4K0PZ5a245NkngBA2M"
+                    "example": "0029VaExampleChannel01"
                 },
                 "inviteUrl": {
                     "type": "string",
-                    "example": "https://whatsapp.com/channel/0029Va4K0PZ5a245NkngBA2M"
+                    "example": "https://whatsapp.com/channel/0029VaExampleChannel01"
                 },
                 "muted": {
                     "type": "boolean",
