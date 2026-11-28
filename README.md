@@ -265,7 +265,8 @@ must already be WebP. Two channel-only options mirror the official app:
 `correctAnswer` on `sendPoll` turns the poll into a quiz, and `question: true`
 on `sendText` posts a question followers answer privately; both return `400`
 for other chats. In channels, `quoted`, `mentioned` and `mentionsEveryOne` are
-ignored, and link previews use only the small inline thumbnail. Document, list,
+ignored. Link previews render the big card, as in other chats: the card image is
+uploaded unencrypted, like channel media. Document, list,
 buttons, PIX, reaction, round video (PTV), location and contact messages return
 `400`. The response includes
 `key.serverId`, the server-assigned ID of the post, present only for channel

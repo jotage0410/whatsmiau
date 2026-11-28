@@ -79,20 +79,19 @@ func (s *Whatsmiau) SendText(ctx context.Context, data *SendText) (*SendTextResp
 	}
 
 	if data.LinkPreview {
-		// Without the HQ upload, clients render the small card. Channels get
-		// only the inline thumbnail: a channel message carries a single media
-		// handle, and the HQ thumbnail is an extra encrypted upload.
-		uploadClient := client
-		if !data.largeLinkPreview() || isNewsletter(resolved) {
-			uploadClient = nil
+		// Without the HQ upload, clients render the small card. Channels take
+		// the same card image through the unencrypted channel upload.
+		var upload *linkPreviewUpload
+		if data.largeLinkPreview() {
+			upload = &linkPreviewUpload{client: client, to: resolved}
 		}
 
 		var preview *linkPreviewInfo
 		var previewErr error
 		if data.hasCustomLinkPreview() {
-			preview, previewErr = s.buildCustomLinkPreview(ctx, data, uploadClient)
+			preview, previewErr = s.buildCustomLinkPreview(ctx, data, upload)
 		} else {
-			preview, previewErr = s.fetchLinkPreview(ctx, data.Text, uploadClient)
+			preview, previewErr = s.fetchLinkPreview(ctx, data.Text, upload)
 		}
 		if previewErr != nil {
 			zap.L().Warn("link preview fetch failed, sending plain text", zap.Error(previewErr))
@@ -104,7 +103,7 @@ func (s *Whatsmiau) SendText(ctx context.Context, data *SendText) (*SendTextResp
 	// mentionsEveryOne uses the classic E2E path with ContextInfo.NonJIDMentions=1
 	// (same approach mautrix-whatsapp uses for @room). The message body must
 	// contain the literal "@all" for the client to render the highlight.
-	res, err := client.SendMessage(ctx, *data.RemoteJID, buildSendTextMessage(data, mentioned, everyone))
+	res, err := client.SendMessage(ctx, *data.RemoteJID, buildSendTextMessage(data, mentioned, everyone), linkPreviewSendExtra(data.linkPreviewInfo)...)
 	if err != nil {
 		return nil, err
 	}
@@ -168,9 +167,12 @@ func buildSendTextMessage(data *SendText, mentionedJID []string, everyone bool) 
 		if data.linkPreviewInfo.hqDirectPath != "" {
 			ext.ThumbnailDirectPath = proto.String(data.linkPreviewInfo.hqDirectPath)
 			ext.ThumbnailSHA256 = data.linkPreviewInfo.hqSHA256
-			ext.ThumbnailEncSHA256 = data.linkPreviewInfo.hqEncSHA256
-			ext.MediaKey = data.linkPreviewInfo.hqMediaKey
-			ext.MediaKeyTimestamp = proto.Int64(data.linkPreviewInfo.hqMediaKeyTs)
+			// Channel uploads are not encrypted, so they have no media key.
+			if len(data.linkPreviewInfo.hqMediaKey) > 0 {
+				ext.ThumbnailEncSHA256 = data.linkPreviewInfo.hqEncSHA256
+				ext.MediaKey = data.linkPreviewInfo.hqMediaKey
+				ext.MediaKeyTimestamp = proto.Int64(data.linkPreviewInfo.hqMediaKeyTs)
+			}
 			ext.ThumbnailWidth = proto.Uint32(uint32(data.linkPreviewInfo.hqWidth))
 			ext.ThumbnailHeight = proto.Uint32(uint32(data.linkPreviewInfo.hqHeight))
 		}
