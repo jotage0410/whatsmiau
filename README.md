@@ -144,6 +144,21 @@ WhatsApp instance proxy and `PROXY_NO_MEDIA` continue to control WhatsApp
 connections and uploads/downloads performed by the WhatsApp client independently.
 Use publicly reachable media URLs or Base64 instead of internal storage URLs.
 
+### Managed WebSocket recovery
+
+Set `MANAGED_PROXY_RECOVERY_KEY` to the same separate, randomly generated
+secret configured on the proxy. The key enables recovery for every connection
+that uses the configured managed proxy. Omit it to leave recovery disabled.
+
+On a remote TLS decode alert from an authenticated managed WhatsApp
+WebSocket, the next connection can ask the proxy to try verified IPRoyal
+first. Pairing, direct/custom proxies, and media uploads keep their existing
+transports. The library retains the original serialized message and ID on
+the single internal retry. The enabled retry has up to 15 seconds to connect,
+resend, and receive its confirmation, subject to the caller's deadline.
+
+Deploy support on the proxy before configuring the matching key on the core.
+
 ### S3 media storage
 
 S3 plugs into the same storage interface as GCS: received media includes

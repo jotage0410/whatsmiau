@@ -470,19 +470,31 @@ func canIgnoreGroup(evt interface{}, instance *models.Instance) bool {
 }
 
 func configProxy(client *whatsmeow.Client, instanceID string, instanceProxy models.InstanceProxy) {
-	if len(instanceProxy.ProxyHost) <= 0 {
+	recoveryKey := env.Env.ManagedProxyRecoveryKey
+	if instanceProxy.ProxyHost == "" {
+		if recoveryKey != "" {
+			client.SetMessageRetryTimeout(0)
+		}
 		return
 	}
 
 	if transport := managedProxyTransport(instanceID, instanceProxy, env.Env.ManagedProxyEndpoint, env.Env.ManagedProxyScope); transport != nil {
 		client.SetPreLoginHTTPClient(&http.Client{Transport: transport})
-		client.SetWebsocketHTTPClient(&http.Client{Transport: transport})
+		websocketTransport := http.RoundTripper(transport)
+		if recoveryKey != "" {
+			websocketTransport = newManagedProxyRecovery(transport, instanceProxy.ProxyUsername, recoveryKey)
+			client.SetMessageRetryTimeout(messageRetryTimeout)
+		}
+		client.SetWebsocketHTTPClient(&http.Client{Transport: websocketTransport})
 		if !env.Env.ProxyNoMedia {
 			client.SetMediaHTTPClient(&http.Client{Transport: transport})
 		}
 		return
 	}
 
+	if recoveryKey != "" {
+		client.SetMessageRetryTimeout(0)
+	}
 	var jid string
 	if client.Store != nil && client.Store.ID != nil {
 		jid = client.Store.ID.String()
