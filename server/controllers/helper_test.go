@@ -79,11 +79,11 @@ func TestGroupStatusRevokeError(t *testing.T) {
 }
 
 func TestNumberToJidKeepsChannelJID(t *testing.T) {
-	jid, err := numberToJid("120363144038483540@newsletter")
+	jid, err := numberToJid("120363000000000001@newsletter")
 	if err != nil {
 		t.Fatalf("numberToJid returned unexpected error: %v", err)
 	}
-	if jid.Server != types.NewsletterServer || jid.User != "120363144038483540" {
+	if jid.Server != types.NewsletterServer || jid.User != "120363000000000001" {
 		t.Fatalf("expected the channel JID unchanged, got %s", jid)
 	}
 }
@@ -111,7 +111,7 @@ func TestMessageResponseKeyOmitsServerIDOutsideChannels(t *testing.T) {
 		t.Fatalf("serverId must be omitted when unset, got %s", raw)
 	}
 
-	raw, err = json.Marshal(dto.MessageResponseKey{RemoteJid: "120363144038483540@newsletter", FromMe: true, Id: "ABC", ServerId: 105})
+	raw, err = json.Marshal(dto.MessageResponseKey{RemoteJid: "120363000000000001@newsletter", FromMe: true, Id: "ABC", ServerId: 105})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}

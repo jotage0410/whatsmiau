@@ -24,10 +24,10 @@ func TestNewsletterRequestsRequireTheirKeys(t *testing.T) {
 
 	valid := map[string]any{
 		"list":   &NewsletterInstanceRequest{InstanceID: "inst"},
-		"info":   &NewsletterJidQuery{InstanceID: "inst", NewsletterJid: "120363144038483540@newsletter"},
-		"invite": &NewsletterInviteQuery{InstanceID: "inst", InviteCode: "0029Va4K0PZ5a245NkngBA2M"},
+		"info":   &NewsletterJidQuery{InstanceID: "inst", NewsletterJid: "120363000000000001@newsletter"},
+		"invite": &NewsletterInviteQuery{InstanceID: "inst", InviteCode: "0029VaExampleChannel01"},
 		"create": &CreateNewsletterRequest{InstanceID: "inst", Name: "Daily Deals"},
-		"action": &NewsletterJidRequest{InstanceID: "inst", NewsletterJid: "120363144038483540@newsletter"},
+		"action": &NewsletterJidRequest{InstanceID: "inst", NewsletterJid: "120363000000000001@newsletter"},
 	}
 	for name, request := range valid {
 		if err := validate.Struct(request); err != nil {

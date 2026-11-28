@@ -605,13 +605,13 @@ definitions:
         - unmute
         type: string
       newsletterJid:
-        example: 120363144038483540@newsletter
+        example: 120363000000000001@newsletter
         type: string
     type: object
   dto.NewsletterJidRequest:
     properties:
       newsletterJid:
-        example: 120363144038483540@newsletter
+        example: 120363000000000001@newsletter
         type: string
     required:
     - newsletterJid
@@ -1814,13 +1814,13 @@ definitions:
       description:
         type: string
       id:
-        example: 120363144038483540@newsletter
+        example: 120363000000000001@newsletter
         type: string
       inviteCode:
-        example: 0029Va4K0PZ5a245NkngBA2M
+        example: 0029VaExampleChannel01
         type: string
       inviteUrl:
-        example: https://whatsapp.com/channel/0029Va4K0PZ5a245NkngBA2M
+        example: https://whatsapp.com/channel/0029VaExampleChannel01
         type: string
       muted:
         type: boolean
@@ -2553,13 +2553,13 @@ definitions:
 host: localhost:8080
 info:
   contact:
-    name: Verbeux AI
-    url: https://github.com/verbeux-ai/whatsmiau
+    name: Project contributors
+    url: https://github.com/whatsmiau/whatsmiau
   description: Authenticated WhatsApp API compatible with Evolution API. The specification
     covers the complete application route surface, including canonical routes, compatibility
     aliases, calls and documentation delivery.
   license:
-    name: MIT
+    name: Elastic License 2.0
   title: WhatsMiau API
   version: 0.3.2
 paths:

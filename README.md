@@ -4,7 +4,6 @@
 
 WhatsMiau is a backend service for WhatsApp, built with Go. It uses the Whatsmeow library to connect to WhatsApp and provides an HTTP API to send and receive messages.
 
-[Community Whatsapp (BR)](https://chat.whatsapp.com/FXMrTY552nOBFXU71Be8Zh)
 ## About The Project
 
 This project provides a robust, scalable, and production-ready solution for integrating WhatsApp functionalities into your applications. It is extremely lightweight, consuming very little memory, making it ideal for resource-constrained environments.
@@ -42,7 +41,7 @@ To get a local copy up and running follow these simple steps.
 
 1. Clone the repo
    ```sh
-   git clone https://github.com/verbeux-ai/whatsmiau.git
+   git clone https://github.com/whatsmiau/whatsmiau.git
    ```
 2. Install Go packages
    ```sh
@@ -78,7 +77,7 @@ You can also run the application using Docker and Docker Compose.
 
 Official Docker images are available on Docker Hub.
 
-- **Latest stable release:** `impedr029/whatsmiau:vX.Y.Z` [(see versions)](https://github.com/verbeux-ai/whatsmiau/tags)
+- **Latest stable release:** `impedr029/whatsmiau:vX.Y.Z` [(see versions)](https://github.com/whatsmiau/whatsmiau/tags)
 - **Development version:** `impedr029/whatsmiau:develop`
 
 You can pull the latest stable image with (example):
@@ -119,7 +118,6 @@ The application is configured using environment variables. The following variabl
 | `S3_PUBLIC_URL` | Optional public/CDN base URL already pointing at the bucket, without query parameters. Otherwise return signed GET URLs. | `` |
 | `S3_PRESIGN_TTL` | Signed URL lifetime, from `1s` to `168h`. Temporary credentials can expire sooner. | `1h` |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` | Optional credentials for the standard AWS SDK credential chain. IAM roles and shared AWS profiles are also supported. | `` |
-| `GCL_APP_NAME` | The GCL application name. | `whatsmiau-br-1` |
 | `GCL_ENABLED` | Enable or disable Google Cloud Logging. | `false` |
 | `GCL_PROJECT_ID` | The GCL project ID. | `` |
 | `EMITTER_BUFFER_SIZE` | The emitter buffer size. | `2048` |
@@ -143,21 +141,6 @@ other environment proxies, which could bypass destination validation. The
 WhatsApp instance proxy and `PROXY_NO_MEDIA` continue to control WhatsApp
 connections and uploads/downloads performed by the WhatsApp client independently.
 Use publicly reachable media URLs or Base64 instead of internal storage URLs.
-
-### Managed WebSocket recovery
-
-Set `MANAGED_PROXY_RECOVERY_KEY` to the same separate, randomly generated
-secret configured on the proxy. The key enables recovery for every connection
-that uses the configured managed proxy. Omit it to leave recovery disabled.
-
-On a remote TLS decode alert from an authenticated managed WhatsApp
-WebSocket, the next connection can ask the proxy to try verified IPRoyal
-first. Pairing, direct/custom proxies, and media uploads keep their existing
-transports. The library retains the original serialized message and ID on
-the single internal retry. The enabled retry has up to 15 seconds to connect,
-resend, and receive its confirmation, subject to the caller's deadline.
-
-Deploy support on the proxy before configuring the matching key on the core.
 
 ### S3 media storage
 
@@ -204,7 +187,7 @@ URLs supplied through the API.
 
 #### Test with Podman
 
-The isolated test Compose file starts SeaweedFS with development-only credentials
+The isolated test Compose file starts an S3-compatible service with test credentials
 on `127.0.0.1:19000`, independently of the application stack:
 
 ```sh
@@ -312,7 +295,7 @@ available.
 
 ## Versioning
 
-We use [SemVer](http://semver.org/) for versioning. For the versions available, see the [tags on this repository](https://github.com/verbeux-ai/whatsmiau/tags).
+We use [SemVer](http://semver.org/) for versioning. For the versions available, see the [tags on this repository](https://github.com/whatsmiau/whatsmiau/tags).
 
 ## Compatibility
 
@@ -364,16 +347,8 @@ Webhook configuration and webhook payloads use different event identifiers to pr
 | `CONNECTION_UPDATE` | `connection.update` | Triggered when connection state changes. |
 | `CALL` | `call` | Triggered for call signaling; no media data, SDP, or call/session keys are included. |
 
-Payload-style values such as `messages.upsert` remain accepted in configuration for compatibility with older Manager UI versions. WhatsMiau stores and returns configured values as provided; it normalizes them only when matching subscriptions.
+Payload-style values such as `messages.upsert` remain accepted in configuration for compatibility with older clients. WhatsMiau stores and returns configured values as provided and normalizes them when matching subscriptions.
 
 ## Contributors
 
-<a href="https://github.com/verbeux-ai/whatsmiau/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=verbeux-ai/whatsmiau" />
-</a>
-
-## Did you like project?
-Donate: https://buy.stripe.com/8x28wI5vKfPbe9b8ih1VK0f
-
-
-<!-- Security scan triggered at 2026-09-05 07:39:53 -->
+[Contributors on GitHub](https://github.com/whatsmiau/whatsmiau/graphs/contributors)

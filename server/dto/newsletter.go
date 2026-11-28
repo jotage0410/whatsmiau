@@ -25,10 +25,10 @@ type CreateNewsletterRequest struct {
 
 type NewsletterJidRequest struct {
 	InstanceID    string `param:"instance" validate:"required" swaggerignore:"true"`
-	NewsletterJid string `json:"newsletterJid" validate:"required" example:"120363144038483540@newsletter"`
+	NewsletterJid string `json:"newsletterJid" validate:"required" example:"120363000000000001@newsletter"`
 }
 
 type NewsletterActionResponse struct {
-	NewsletterJid string `json:"newsletterJid" example:"120363144038483540@newsletter"`
+	NewsletterJid string `json:"newsletterJid" example:"120363000000000001@newsletter"`
 	Action        string `json:"action" enums:"follow,unfollow,mute,unmute"`
 }

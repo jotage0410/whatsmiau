@@ -17,12 +17,12 @@ import (
 )
 
 func TestParseNewsletterJIDAcceptsChannelIDs(t *testing.T) {
-	for _, input := range []string{"120363144038483540@newsletter", "120363144038483540", " 120363144038483540@newsletter "} {
+	for _, input := range []string{"120363000000000001@newsletter", "120363000000000001", " 120363000000000001@newsletter "} {
 		jid, err := parseNewsletterJID(input)
 		if err != nil {
 			t.Fatalf("parseNewsletterJID(%q): %v", input, err)
 		}
-		if jid.String() != "120363144038483540@newsletter" {
+		if jid.String() != "120363000000000001@newsletter" {
 			t.Fatalf("parseNewsletterJID(%q) = %s", input, jid)
 		}
 	}
@@ -31,13 +31,13 @@ func TestParseNewsletterJIDAcceptsChannelIDs(t *testing.T) {
 func TestParseNewsletterJIDRejectsOtherJIDs(t *testing.T) {
 	for _, input := range []string{
 		"",
-		"120363144038483540@g.us",
+		"120363000000000001@g.us",
 		"5511999999999@s.whatsapp.net",
 		"status@broadcast",
 		"@newsletter",
 		"abc@newsletter",
-		"0029Va4K0PZ5a245NkngBA2M",
-		"https://whatsapp.com/channel/0029Va4K0PZ5a245NkngBA2M",
+		"0029VaExampleChannel01",
+		"https://whatsapp.com/channel/0029VaExampleChannel01",
 	} {
 		if jid, err := parseNewsletterJID(input); err == nil {
 			t.Errorf("parseNewsletterJID(%q) = %s, want error", input, jid)
@@ -112,21 +112,21 @@ func TestNewsletterControllerStatuses(t *testing.T) {
 		{"list offline instance", http.MethodGet, base + "/fetchAll", "", http.StatusNotFound},
 		{"info missing jid", http.MethodGet, base + "/info", "", http.StatusBadRequest},
 		{"info group jid", http.MethodGet, base + "/info?newsletterJid=123@g.us", "", http.StatusBadRequest},
-		{"info offline instance", http.MethodGet, base + "/info?newsletterJid=120363144038483540@newsletter", "", http.StatusNotFound},
+		{"info offline instance", http.MethodGet, base + "/info?newsletterJid=120363000000000001@newsletter", "", http.StatusNotFound},
 		{"invite missing code", http.MethodGet, base + "/inviteInfo", "", http.StatusBadRequest},
 		{"invite group link", http.MethodGet, base + "/inviteInfo?inviteCode=https://chat.whatsapp.com/abc", "", http.StatusBadRequest},
-		{"invite offline instance", http.MethodGet, base + "/inviteInfo?inviteCode=https://www.whatsapp.com/channel/0029Va4K0PZ5a245NkngBA2M", "", http.StatusNotFound},
+		{"invite offline instance", http.MethodGet, base + "/inviteInfo?inviteCode=https://www.whatsapp.com/channel/0029VaExampleChannel01", "", http.StatusNotFound},
 		{"create malformed body", http.MethodPost, base + "/create", `{"name":`, http.StatusUnprocessableEntity},
 		{"create missing name", http.MethodPost, base + "/create", `{"description":"x"}`, http.StatusBadRequest},
 		{"create blank name", http.MethodPost, base + "/create", `{"name":"   "}`, http.StatusBadRequest},
 		{"create offline instance", http.MethodPost, base + "/create", `{"name":"Daily Deals"}`, http.StatusNotFound},
 		{"follow missing jid", http.MethodPost, base + "/follow", `{}`, http.StatusBadRequest},
 		{"follow user jid", http.MethodPost, base + "/follow", `{"newsletterJid":"5511999999999@s.whatsapp.net"}`, http.StatusBadRequest},
-		{"follow offline instance", http.MethodPost, base + "/follow", `{"newsletterJid":"120363144038483540@newsletter"}`, http.StatusNotFound},
-		{"unfollow offline instance", http.MethodPost, base + "/unfollow", `{"newsletterJid":"120363144038483540"}`, http.StatusNotFound},
+		{"follow offline instance", http.MethodPost, base + "/follow", `{"newsletterJid":"120363000000000001@newsletter"}`, http.StatusNotFound},
+		{"unfollow offline instance", http.MethodPost, base + "/unfollow", `{"newsletterJid":"120363000000000001"}`, http.StatusNotFound},
 		{"mute invalid jid", http.MethodPost, base + "/mute", `{"newsletterJid":"abc@newsletter"}`, http.StatusBadRequest},
-		{"mute offline instance", http.MethodPost, base + "/mute", `{"newsletterJid":"120363144038483540@newsletter"}`, http.StatusNotFound},
-		{"unmute offline instance", http.MethodPost, base + "/unmute", `{"newsletterJid":"120363144038483540@newsletter"}`, http.StatusNotFound},
+		{"mute offline instance", http.MethodPost, base + "/mute", `{"newsletterJid":"120363000000000001@newsletter"}`, http.StatusNotFound},
+		{"unmute offline instance", http.MethodPost, base + "/unmute", `{"newsletterJid":"120363000000000001@newsletter"}`, http.StatusNotFound},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
