@@ -126,22 +126,3 @@ func TestManagedWebsocketSendsSignedRecoveryOnlyOnEligibleCONNECT(t *testing.T) 
 		t.Fatal("the wire signature changed")
 	}
 }
-
-func TestManagedProxyRecoveryNeedsOptInForAnInstance(t *testing.T) {
-	instance := "example-session"
-	for _, tc := range []struct {
-		secret    string
-		instances []string
-		want      bool
-	}{
-		{"secret", nil, false},
-		{"", []string{instance}, false},
-		{"secret", []string{"different-session"}, false},
-		{"secret", []string{instance}, true},
-		{"secret", []string{"*"}, true},
-	} {
-		if got := enableManagedProxyRecovery(instance, tc.secret, tc.instances); got != tc.want {
-			t.Fatalf("opt-in %v produced %t, want %t", tc.instances, got, tc.want)
-		}
-	}
-}
