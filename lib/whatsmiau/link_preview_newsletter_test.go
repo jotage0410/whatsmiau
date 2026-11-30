@@ -205,3 +205,82 @@ func TestLinkPreview_ChannelGetsTheBigCard(t *testing.T) {
 		}
 	})
 }
+
+// A reused SendText must not carry the card of the previous call: neither the
+// matched URL nor the channel upload handle, which would go out as media_id.
+func TestAttachLinkPreview_ReusedSendTextDropsThePreviousCard(t *testing.T) {
+	jpegBytes := encodeTestJPEG(t, 400, 300)
+	pageDown := false
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		if pageDown {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<html><head><title>Product</title><meta property="og:image" content="` + srv.URL + `/img.jpg"></head></html>`))
+	})
+	mux.HandleFunc("/img.jpg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write(jpegBytes)
+	})
+	srv = httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	s := &Whatsmiau{linkPreviewClient: srv.Client()}
+	channel := mustParseJID(t, testPreviewChannel)
+	data := &SendText{Text: "first " + srv.URL + "/page", LinkPreview: true}
+
+	s.attachLinkPreview(context.Background(), data, &fakeUploader{}, channel)
+	if extra := linkPreviewSendExtra(data.linkPreviewInfo); len(extra) != 1 || extra[0].MediaHandle != "handle-1" {
+		t.Fatalf("expected the first send to carry the channel upload handle, got %+v", extra)
+	}
+
+	t.Run("preview fetch fails", func(t *testing.T) {
+		pageDown = true
+		t.Cleanup(func() { pageDown = false })
+		data.Text = "second " + srv.URL + "/page"
+
+		s.attachLinkPreview(context.Background(), data, &fakeUploader{}, channel)
+		if data.linkPreviewInfo != nil {
+			t.Fatalf("expected no card after the failed fetch, got %+v", data.linkPreviewInfo)
+		}
+		if extra := linkPreviewSendExtra(data.linkPreviewInfo); extra != nil {
+			t.Fatalf("expected no upload handle from the previous send, got %+v", extra)
+		}
+		msg := buildSendTextMessage(data, nil, false)
+		if ext := msg.GetExtendedTextMessage(); ext.GetMatchedText() != "" || ext.GetThumbnailDirectPath() != "" {
+			t.Fatalf("expected plain text without the previous card, got matched=%q path=%q", ext.GetMatchedText(), ext.GetThumbnailDirectPath())
+		}
+		if text := msg.GetConversation() + msg.GetExtendedTextMessage().GetText(); text != data.Text {
+			t.Fatalf("expected the current text, got %q", text)
+		}
+	})
+
+	t.Run("only the upload fails", func(t *testing.T) {
+		data.Text = "third " + srv.URL + "/page"
+
+		s.attachLinkPreview(context.Background(), data, &fakeUploader{noHandle: true}, channel)
+		if data.linkPreviewInfo == nil || len(data.linkPreviewInfo.thumbnail) == 0 {
+			t.Fatalf("expected the card of this call with its inline thumbnail, got %+v", data.linkPreviewInfo)
+		}
+		if data.linkPreviewInfo.hqDirectPath != "" || data.linkPreviewInfo.hqHandle != "" {
+			t.Fatalf("expected no HQ image after the failed upload, got %+v", data.linkPreviewInfo)
+		}
+		if extra := linkPreviewSendExtra(data.linkPreviewInfo); extra != nil {
+			t.Fatalf("expected no upload handle from the first send, got %+v", extra)
+		}
+	})
+
+	t.Run("preview turned off", func(t *testing.T) {
+		data.Text = "first " + srv.URL + "/page"
+		s.attachLinkPreview(context.Background(), data, &fakeUploader{}, channel)
+		data.LinkPreview = false
+
+		s.attachLinkPreview(context.Background(), data, &fakeUploader{}, channel)
+		if data.linkPreviewInfo != nil {
+			t.Fatalf("expected no card once the preview is off, got %+v", data.linkPreviewInfo)
+		}
+	})
+}
