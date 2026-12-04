@@ -131,7 +131,7 @@ func (s *Whatsmiau) processEmit(event emitter) {
 
 		if attempt < maxRetries {
 			zap.L().Warn("webhook delivery failed, retrying",
-				zap.String("url", redactWebhookURLForLog(event.url)),
+				zap.String("url", webhookLogDestination(event.url)),
 				zap.Int("attempt", attempt+1),
 				zap.Int("maxRetries", maxRetries),
 			)
@@ -139,7 +139,7 @@ func (s *Whatsmiau) processEmit(event emitter) {
 	}
 
 	zap.L().Error("webhook delivery permanently failed after retries",
-		zap.String("url", redactWebhookURLForLog(event.url)),
+		zap.String("url", webhookLogDestination(event.url)),
 	)
 }
 
@@ -147,7 +147,7 @@ func (s *Whatsmiau) processEmit(event emitter) {
 // Returns (success, shouldRetry).
 func (s *Whatsmiau) doEmit(data []byte, url string, headers map[string]string) (bool, bool) {
 	if len(headers) > 0 && !isHTTPSWebhookURL(url) {
-		zap.L().Error("refusing to deliver webhook headers over a non-https url", zap.String("url", redactWebhookURLForLog(url)))
+		zap.L().Error("refusing to deliver webhook headers over a non-https url", zap.String("url", webhookLogDestination(url)))
 		return false, false // terminal, don't retry
 	}
 
@@ -156,7 +156,10 @@ func (s *Whatsmiau) doEmit(data []byte, url string, headers map[string]string) (
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
 	if err != nil {
-		zap.L().Error("failed to create request", zap.Error(redactWebhookErrorForLog(err)))
+		zap.L().Error("failed to create request",
+			zap.String("error_kind", "invalid_url"),
+			zap.String("url", webhookLogDestination(url)),
+		)
 		return false, false
 	}
 
@@ -170,10 +173,16 @@ func (s *Whatsmiau) doEmit(data []byte, url string, headers map[string]string) (
 	resp, err := s.webhookClient.Do(req)
 	if err != nil {
 		if errors.Is(err, errWebhookRedirect) || errors.Is(err, errTooManyWebhookRedirects) {
-			zap.L().Error("refused webhook redirect for credentialed delivery", zap.Error(redactWebhookErrorForLog(err)), zap.String("url", redactWebhookURLForLog(url)))
+			zap.L().Error("refused webhook redirect for credentialed delivery",
+				zap.String("error_kind", webhookErrorKind(err)),
+				zap.String("url", webhookLogDestination(url)),
+			)
 			return false, false // deterministic refusal, don't retry
 		}
-		zap.L().Error("failed to send webhook", zap.Error(redactWebhookErrorForLog(err)), zap.String("url", redactWebhookURLForLog(url)))
+		zap.L().Error("failed to send webhook",
+			zap.String("error_kind", webhookErrorKind(err)),
+			zap.String("url", webhookLogDestination(url)),
+		)
 		return false, true // network error, retry
 	}
 	defer func() {
@@ -186,21 +195,17 @@ func (s *Whatsmiau) doEmit(data []byte, url string, headers map[string]string) (
 	}
 
 	if resp.StatusCode >= 500 {
-		res, _ := io.ReadAll(resp.Body)
 		zap.L().Error("webhook returned server error",
 			zap.Int("status", resp.StatusCode),
-			zap.String("response", string(res)),
-			zap.String("url", redactWebhookURLForLog(url)),
+			zap.String("url", webhookLogDestination(url)),
 		)
 		return false, true // server error, retry
 	}
 
 	// 4xx: client error, don't retry
-	res, _ := io.ReadAll(resp.Body)
 	zap.L().Error("webhook returned client error",
 		zap.Int("status", resp.StatusCode),
-		zap.String("response", string(res)),
-		zap.String("url", redactWebhookURLForLog(url)),
+		zap.String("url", webhookLogDestination(url)),
 	)
 	return false, false
 }
