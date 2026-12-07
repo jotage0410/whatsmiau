@@ -2,7 +2,7 @@ package whatsmiau
 
 import (
 	"context"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/puzpuzpuz/xsync/v4"
@@ -26,7 +26,8 @@ const (
 	groupTimerTTL = time.Hour
 	// groupTimerRetry is how long a failed lookup waits before trying again.
 	groupTimerRetry = time.Minute
-	// groupTimerLookupTimeout keeps a slow group query from holding a send back.
+	// groupTimerLookupTimeout is the longest a group query runs, and the longest
+	// a send waits for one.
 	groupTimerLookupTimeout = 10 * time.Second
 )
 
@@ -38,14 +39,30 @@ type groupTimerKey struct {
 type groupTimer struct {
 	seconds   uint32
 	expiresAt time.Time
+	// revision changes every time the timer is learned. A lookup compares it to
+	// tell that the entry was updated while its query was in flight.
+	revision uint64
+}
+
+// groupTimerLookup is a group query in flight, shared by the sends waiting for
+// that group.
+type groupTimerLookup struct {
+	done chan struct{}
+	// seconds is the answer. It is written before done is closed.
+	seconds uint32
+	// abandoned is set when the instance is removed with the query in flight:
+	// the answer still serves the sends waiting for it, but is not remembered.
+	abandoned atomic.Bool
 }
 
 var (
 	// groupTimers remembers the disappearing-message timer of each group.
-	groupTimers = xsync.NewMap[groupTimerKey, groupTimer]()
-	// groupTimerLookups serializes the group queries of one instance, so
-	// concurrent sends to a group that is not cached yet share a single query.
-	groupTimerLookups = xsync.NewMap[string, *sync.Mutex]()
+	groupTimers        = xsync.NewMap[groupTimerKey, groupTimer]()
+	groupTimerRevision atomic.Uint64
+	// groupTimerLookups holds the query in flight of each group, so concurrent
+	// sends to a group that is not cached yet share a single query. Groups do
+	// not wait for each other.
+	groupTimerLookups = xsync.NewMap[groupTimerKey, *groupTimerLookup]()
 )
 
 type groupInfoGetter interface {
@@ -65,8 +82,9 @@ func sendChatMessage(ctx context.Context, instanceID string, client chatMessageS
 }
 
 // groupExpiration returns the disappearing-message timer of a group, in
-// seconds, or 0 when the chat is not a group or has no timer. A failed lookup
-// never fails the send: the last known timer is used instead.
+// seconds, or 0 when the chat is not a group or has no timer. It never fails
+// the send and never holds it past its context: without an answer, the last
+// known timer is used.
 func groupExpiration(ctx context.Context, instanceID string, client groupInfoGetter, to types.JID) uint32 {
 	if to.Server != types.GroupServer {
 		return 0
@@ -76,30 +94,77 @@ func groupExpiration(ctx context.Context, instanceID string, client groupInfoGet
 		return cached.seconds
 	}
 
-	lock, _ := groupTimerLookups.LoadOrStore(instanceID, &sync.Mutex{})
-	lock.Lock()
-	defer lock.Unlock()
+	lookup, running := groupTimerLookups.LoadOrStore(key, &groupTimerLookup{done: make(chan struct{})})
+	if !running {
+		// The query does not end with the send that started it: the sends
+		// waiting with it, and the next ones, still need the answer.
+		go lookup.run(context.WithoutCancel(ctx), key, client)
+	}
 
-	cached, known := groupTimers.Load(key)
-	if known && time.Now().Before(cached.expiresAt) {
-		return cached.seconds
+	// The wait counts from here, whoever started the query.
+	timeout := time.NewTimer(groupTimerLookupTimeout)
+	defer timeout.Stop()
+	select {
+	case <-lookup.done:
+		return lookup.seconds
+	case <-ctx.Done():
+	case <-timeout.C:
+	}
+	cached, _ := groupTimers.Load(key)
+	return cached.seconds
+}
+
+func (l *groupTimerLookup) run(ctx context.Context, key groupTimerKey, client groupInfoGetter) {
+	defer func() {
+		groupTimerLookups.Delete(key)
+		close(l.done)
+	}()
+	l.seconds = l.query(ctx, key, client)
+}
+
+// query asks WhatsApp for the timer of a group and remembers the answer,
+// unless the timer was learned from somewhere else in the meantime.
+func (l *groupTimerLookup) query(ctx context.Context, key groupTimerKey, client groupInfoGetter) uint32 {
+	before, known := groupTimers.Load(key)
+	if known && time.Now().Before(before.expiresAt) {
+		// Answered between the check of the send and the start of this lookup.
+		return before.seconds
 	}
 
 	// This is the query whatsmeow makes on the first send to a group to learn
 	// its participants, and it fills that cache too.
-	lookupCtx, cancel := context.WithTimeout(ctx, groupTimerLookupTimeout)
+	ctx, cancel := context.WithTimeout(ctx, groupTimerLookupTimeout)
 	defer cancel()
-	info, err := client.GetGroupInfo(lookupCtx, key.group)
-	if err != nil || info == nil {
-		zap.L().Warn("disappearing timer lookup failed, using the last known timer",
-			zap.String("instance", instanceID), zap.Stringer("group", key.group),
-			zap.Uint32("timer", cached.seconds), zap.Error(err))
-		groupTimers.Store(key, groupTimer{seconds: cached.seconds, expiresAt: time.Now().Add(groupTimerRetry)})
-		return cached.seconds
-	}
+	info, err := client.GetGroupInfo(ctx, key.group)
+	failed := err != nil || info == nil
 
-	rememberGroupTimer(instanceID, key.group, info.DisappearingTimer)
-	return info.DisappearingTimer
+	var seconds uint32
+	groupTimers.Compute(key, func(current groupTimer, loaded bool) (groupTimer, xsync.ComputeOp) {
+		if loaded && (!known || current.revision != before.revision) {
+			// An event or another request learned the timer while the query
+			// was in flight. That is newer than the answer, and than the
+			// timer a failed query would fall back to.
+			seconds = current.seconds
+			return current, xsync.CancelOp
+		}
+
+		next := groupTimer{seconds: before.seconds, expiresAt: time.Now().Add(groupTimerRetry), revision: before.revision}
+		if !failed {
+			next = groupTimer{seconds: info.DisappearingTimer, expiresAt: time.Now().Add(groupTimerTTL), revision: groupTimerRevision.Add(1)}
+		}
+		seconds = next.seconds
+		if l.abandoned.Load() {
+			return current, xsync.CancelOp
+		}
+		return next, xsync.UpdateOp
+	})
+
+	if failed {
+		zap.L().Warn("disappearing timer lookup failed, using the last known timer",
+			zap.String("instance", key.instance), zap.Stringer("group", key.group),
+			zap.Uint32("timer", seconds), zap.Error(err))
+	}
+	return seconds
 }
 
 func rememberGroupTimer(instanceID string, group types.JID, seconds uint32) {
@@ -107,7 +172,7 @@ func rememberGroupTimer(instanceID string, group types.JID, seconds uint32) {
 		return
 	}
 	groupTimers.Store(groupTimerKey{instance: instanceID, group: group.ToNonAD()},
-		groupTimer{seconds: seconds, expiresAt: time.Now().Add(groupTimerTTL)})
+		groupTimer{seconds: seconds, expiresAt: time.Now().Add(groupTimerTTL), revision: groupTimerRevision.Add(1)})
 }
 
 // rememberGroupTimerFromEvent keeps the timer current when someone changes it,
@@ -129,13 +194,19 @@ func rememberGroupTimerFromEvent(instanceID string, evt any) {
 }
 
 func forgetGroupTimers(instanceID string) {
+	// First the queries in flight, so that none of them brings an entry back.
+	groupTimerLookups.Range(func(key groupTimerKey, lookup *groupTimerLookup) bool {
+		if key.instance == instanceID {
+			lookup.abandoned.Store(true)
+		}
+		return true
+	})
 	groupTimers.Range(func(key groupTimerKey, _ groupTimer) bool {
 		if key.instance == instanceID {
 			groupTimers.Delete(key)
 		}
 		return true
 	})
-	groupTimerLookups.Delete(instanceID)
 }
 
 var (

@@ -6,6 +6,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +23,7 @@ const day = uint32(86400)
 
 var (
 	timerGroup   = types.NewJID("120363000000000001", types.GroupServer)
+	otherGroup   = types.NewJID("120363000000000003", types.GroupServer)
 	timerUser    = types.NewJID("5511999999999", types.DefaultUserServer)
 	timerChannel = types.NewJID("120363000000000002", types.NewsletterServer)
 )
@@ -51,6 +54,89 @@ func (f *fakeChat) SendMessage(_ context.Context, to types.JID, message *waE2E.M
 	f.sentTo = append(f.sentTo, to)
 	f.extras += len(extra)
 	return whatsmeow.SendResponse{ID: "SENT"}, nil
+}
+
+// heldChat holds the lookup of one group until the test answers it, the way a
+// slow or rate-limited group query would. Other groups answer right away.
+type heldChat struct {
+	held    types.JID
+	asked   chan struct{}
+	answers chan heldAnswer
+	timer   uint32
+	lookups atomic.Int32
+
+	mu   sync.Mutex
+	sent map[types.JID]*waE2E.Message
+}
+
+type heldAnswer struct {
+	timer uint32
+	err   error
+}
+
+// holdLookups returns a client that holds the lookups of the given group. The
+// test ends by letting any lookup still held finish, so none outlives it.
+func holdLookups(t *testing.T, instanceID string, group types.JID) *heldChat {
+	t.Helper()
+	client := &heldChat{
+		held:    group,
+		asked:   make(chan struct{}, 16),
+		answers: make(chan heldAnswer),
+		sent:    map[types.JID]*waE2E.Message{},
+	}
+	t.Cleanup(func() {
+		close(client.answers)
+		if lookup, ok := groupTimerLookups.Load(groupTimerKey{instance: instanceID, group: group}); ok {
+			<-lookup.done
+		}
+	})
+	return client
+}
+
+func (h *heldChat) GetGroupInfo(ctx context.Context, jid types.JID) (*types.GroupInfo, error) {
+	h.lookups.Add(1)
+	timer := h.timer
+	if jid == h.held {
+		h.asked <- struct{}{}
+		select {
+		case answer := <-h.answers:
+			if answer.err != nil {
+				return nil, answer.err
+			}
+			timer = answer.timer
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return &types.GroupInfo{
+		JID:            jid,
+		GroupEphemeral: types.GroupEphemeral{IsEphemeral: timer > 0, DisappearingTimer: timer},
+	}, nil
+}
+
+func (h *heldChat) SendMessage(_ context.Context, to types.JID, message *waE2E.Message, _ ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sent[to] = message
+	return whatsmeow.SendResponse{ID: "SENT"}, nil
+}
+
+func (h *heldChat) sentTo(to types.JID) *waE2E.Message {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.sent[to]
+}
+
+// waitFor fails the test instead of hanging when something never happens.
+func waitFor[T any](t *testing.T, what string, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		panic("unreachable")
+	}
 }
 
 // timerInstance gives each test its own instance in the shared timer cache.
@@ -312,6 +398,140 @@ func TestGroupExpirationIsZeroWhenTheTimerWasNeverKnown(t *testing.T) {
 	}
 }
 
+// A timer learned from an event while a lookup is in flight is newer than
+// whatever the lookup ends with: its answer, or the timer it falls back to.
+func TestGroupExpirationKeepsATimerLearnedDuringTheLookup(t *testing.T) {
+	for name, answer := range map[string]heldAnswer{
+		"lookup fails":                      {err: errors.New("rate-overlimit")},
+		"lookup answers with the old timer": {timer: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := timerInstance(t)
+			client := holdLookups(t, id, timerGroup)
+			// The group is known to have no timer, and it is time to ask again.
+			rememberGroupTimer(id, timerGroup, 0)
+			expireGroupTimer(t, id, timerGroup)
+
+			got := make(chan uint32, 1)
+			go func() { got <- groupExpiration(context.Background(), id, client, timerGroup) }()
+			waitFor(t, "the lookup to start", client.asked)
+
+			// Someone turns the 24-hour timer on before the lookup comes back.
+			rememberGroupTimerFromEvent(id, &events.GroupInfo{JID: timerGroup, Ephemeral: &types.GroupEphemeral{IsEphemeral: true, DisappearingTimer: day}})
+			client.answers <- answer
+
+			if seconds := waitFor(t, "the send that was waiting", got); seconds != day {
+				t.Fatalf("expiration = %d, want the %d learned during the lookup", seconds, day)
+			}
+			// The event stays in the cache, with its own lifetime: no retry.
+			for i := 0; i < 3; i++ {
+				if seconds := groupExpiration(context.Background(), id, client, timerGroup); seconds != day {
+					t.Fatalf("next send: expiration = %d, want %d", seconds, day)
+				}
+			}
+			if lookups := client.lookups.Load(); lookups != 1 {
+				t.Fatalf("lookups = %d, want 1", lookups)
+			}
+		})
+	}
+}
+
+func TestGroupExpirationSharesOneLookupPerGroup(t *testing.T) {
+	id := timerInstance(t)
+	client := holdLookups(t, id, timerGroup)
+
+	const sends = 8
+	got := make(chan uint32, sends)
+	for i := 0; i < sends; i++ {
+		go func() { got <- groupExpiration(context.Background(), id, client, timerGroup) }()
+	}
+	waitFor(t, "the lookup to start", client.asked)
+	client.answers <- heldAnswer{timer: day}
+
+	for i := 0; i < sends; i++ {
+		if seconds := waitFor(t, "a concurrent send", got); seconds != day {
+			t.Fatalf("expiration = %d, want %d", seconds, day)
+		}
+	}
+	if lookups := client.lookups.Load(); lookups != 1 {
+		t.Fatalf("lookups = %d, want the concurrent sends to share one", lookups)
+	}
+}
+
+func TestGroupExpirationDoesNotWaitForAnotherGroup(t *testing.T) {
+	id := timerInstance(t)
+	client := holdLookups(t, id, timerGroup)
+	client.timer = 7 * day
+
+	go groupExpiration(context.Background(), id, client, timerGroup)
+	waitFor(t, "the slow lookup to start", client.asked)
+
+	got := make(chan uint32, 1)
+	go func() { got <- groupExpiration(context.Background(), id, client, otherGroup) }()
+	if seconds := waitFor(t, "the send to the other group", got); seconds != 7*day {
+		t.Fatalf("expiration = %d, want %d", seconds, 7*day)
+	}
+}
+
+// A send waits for the lookup only while its own context lasts, whether it
+// started the lookup or joined one. The lookup goes on for the next sends.
+func TestGroupExpirationGivesUpWithTheSendContext(t *testing.T) {
+	id := timerInstance(t)
+	client := holdLookups(t, id, timerGroup)
+	rememberGroupTimer(id, timerGroup, day)
+	expireGroupTimer(t, id, timerGroup)
+
+	const sends = 4
+	got := make(chan uint32, sends)
+	for i := 0; i < sends; i++ {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			got <- groupExpiration(ctx, id, client, timerGroup)
+		}()
+	}
+	for i := 0; i < sends; i++ {
+		if seconds := waitFor(t, "a send to give up", got); seconds != day {
+			t.Fatalf("expiration = %d, want the last known %d", seconds, day)
+		}
+	}
+
+	lookup, running := groupTimerLookups.Load(groupTimerKey{instance: id, group: timerGroup})
+	if !running {
+		t.Fatal("the lookup ended with the sends that gave up")
+	}
+	client.answers <- heldAnswer{timer: 7 * day}
+	waitFor(t, "the lookup to finish", lookup.done)
+
+	if seconds := groupExpiration(context.Background(), id, client, timerGroup); seconds != 7*day {
+		t.Fatalf("next send: expiration = %d, want %d", seconds, 7*day)
+	}
+	if lookups := client.lookups.Load(); lookups != 1 {
+		t.Fatalf("lookups = %d, want 1", lookups)
+	}
+}
+
+// Removing an instance drops its timers for good: a lookup that was in flight
+// answers the sends waiting for it, and leaves nothing behind.
+func TestForgetGroupTimersIsNotUndoneByALookupInFlight(t *testing.T) {
+	id := timerInstance(t)
+	client := holdLookups(t, id, timerGroup)
+
+	got := make(chan uint32, 1)
+	go func() { got <- groupExpiration(context.Background(), id, client, timerGroup) }()
+	waitFor(t, "the lookup to start", client.asked)
+
+	forgetGroupTimers(id)
+	client.answers <- heldAnswer{timer: day}
+
+	if seconds := waitFor(t, "the send that was waiting", got); seconds != day {
+		t.Fatalf("expiration = %d, want %d", seconds, day)
+	}
+	if _, ok := groupTimers.Load(groupTimerKey{instance: id, group: timerGroup}); ok {
+		t.Fatal("the lookup brought back a timer of the removed instance")
+	}
+}
+
 func TestGroupTimerFollowsGroupEvents(t *testing.T) {
 	id := timerInstance(t)
 	client := &fakeChat{timer: 7 * day}
@@ -412,6 +632,46 @@ func TestSendChatMessageStillSendsWhenTheLookupFails(t *testing.T) {
 	}
 	if len(client.sent) != 1 || client.sent[0].GetConversation() != "hi" {
 		t.Fatalf("expected the message to go out unchanged, got %v", client.sent)
+	}
+}
+
+// A slow lookup holds back neither the sends to other groups nor, past its
+// deadline, a send to the same group.
+func TestSendChatMessageDoesNotWaitBeyondItsContext(t *testing.T) {
+	id := timerInstance(t)
+	client := holdLookups(t, id, timerGroup)
+	client.timer = 7 * day
+	rememberGroupTimer(id, timerGroup, day)
+	expireGroupTimer(t, id, timerGroup)
+
+	go groupExpiration(context.Background(), id, client, timerGroup)
+	waitFor(t, "the slow lookup to start", client.asked)
+
+	done := make(chan error, 2)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		_, err := sendChatMessage(ctx, id, client, timerGroup, &waE2E.Message{Conversation: proto.String("slow group")})
+		done <- err
+	}()
+	go func() {
+		_, err := sendChatMessage(context.Background(), id, client, otherGroup, &waE2E.Message{Conversation: proto.String("other group")})
+		done <- err
+	}()
+	for i := 0; i < 2; i++ {
+		if err := waitFor(t, "the sends", done); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := client.sentTo(timerGroup).GetExtendedTextMessage().GetContextInfo().GetExpiration(); got != day {
+		t.Fatalf("slow group: expiration = %d, want the last known %d", got, day)
+	}
+	if got := client.sentTo(otherGroup).GetExtendedTextMessage().GetContextInfo().GetExpiration(); got != 7*day {
+		t.Fatalf("other group: expiration = %d, want %d", got, 7*day)
+	}
+	if lookups := client.lookups.Load(); lookups != 2 {
+		t.Fatalf("lookups = %d, want one per group", lookups)
 	}
 }
 
