@@ -2,6 +2,7 @@ package whatsmiau
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/verbeux-ai/whatsmiau/models"
@@ -13,7 +14,7 @@ import (
 // handleUndecryptableMessageEvent reports a message the device could not read. whatsmeow emits it when a
 // ciphertext fails to decrypt, or when the sender sent no ciphertext to this device (IsUnavailable), and then
 // asks the sender for a retry; if the retry works, the same message ID later arrives as messages.upsert.
-// It is opt-in (MESSAGES_UNDECRYPTABLE): a group admin can use it to notice a message that reached the other
+// It is opt-in (MESSAGES_UNDECRYPTABLE) and sent once per message (instance + chat + ID): a group admin can use it to notice a message that reached the other
 // members but was never readable by the admin's device.
 func (s *Whatsmiau) handleUndecryptableMessageEvent(id string, instance *models.Instance, e *events.UndecryptableMessage, eventMap map[webhookConfigEvent]bool) {
 	if !eventMap[webhookConfigMessagesUndecryptable] || e == nil {
@@ -23,6 +24,10 @@ func (s *Whatsmiau) handleUndecryptableMessageEvent(id string, instance *models.
 		return
 	}
 	if canIgnoreGroup(&events.Message{Info: e.Info}, instance) {
+		return
+	}
+	// One webhook per message: whatsmeow raises the event again on each failed retry.
+	if !s.undecryptableSeen.first(undecryptableKey(id, e.Info), time.Now()) {
 		return
 	}
 
@@ -65,4 +70,58 @@ func (s *Whatsmiau) handleUndecryptableMessageEvent(id string, instance *models.
 		DateTime: ts,
 		Event:    WookMessagesUndecryptable,
 	}, instance.Webhook)
+}
+
+const (
+	// whatsmeow retries a failed decryption a few times within minutes, and an offline device can get the
+	// same ciphertext again after reconnecting; an hour covers both without growing the cache.
+	undecryptableDedupeTTL = time.Hour
+	// Upper bound on remembered message keys across all instances; the oldest goes first when it is full.
+	undecryptableDedupeMax = 10000
+)
+
+// undecryptableDedupe remembers which messages were already reported as undecryptable, so each one is
+// sent once per instance+chat+ID. In memory only: a restart may report a message once more.
+type undecryptableDedupe struct {
+	mu   sync.Mutex
+	seen map[string]time.Time // key -> expiry
+}
+
+// first records key and reports whether it was not seen (or had expired).
+func (d *undecryptableDedupe) first(key string, now time.Time) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.seen == nil {
+		d.seen = make(map[string]time.Time)
+	}
+	if expiry, ok := d.seen[key]; ok && now.Before(expiry) {
+		return false
+	}
+	if len(d.seen) >= undecryptableDedupeMax {
+		for k, expiry := range d.seen {
+			if !now.Before(expiry) {
+				delete(d.seen, k)
+			}
+		}
+		for len(d.seen) >= undecryptableDedupeMax {
+			oldestKey, oldest := "", time.Time{}
+			for k, expiry := range d.seen {
+				if oldestKey == "" || expiry.Before(oldest) {
+					oldestKey, oldest = k, expiry
+				}
+			}
+			delete(d.seen, oldestKey)
+		}
+	}
+	d.seen[key] = now.Add(undecryptableDedupeTTL)
+	return true
+}
+
+func undecryptableKey(instanceID string, info types.MessageInfo) string {
+	return instanceID + "|" + info.Chat.ToNonAD().String() + "|" + string(info.ID)
+}
+
+// isRecoveredMessage tells a message that only arrived after this device asked for it again.
+func isRecoveredMessage(e *events.Message) bool {
+	return e != nil && (e.RetryCount > 0 || e.UnavailableRequestID != "")
 }

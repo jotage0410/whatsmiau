@@ -47,6 +47,10 @@ type WookMessageData struct {
 	InstanceId       string                                 `json:"instanceId,omitempty"`
 	Source           string                                 `json:"source,omitempty"`
 	PollUpdates      []WookPollUpdate                       `json:"pollUpdates,omitempty"`
+	// Recovered is true when the message only arrived after this device asked for it again: a retry
+	// receipt to the sender (RetryCount) or an unavailable-message request to the phone. The same ID
+	// may have been reported earlier as messages.undecryptable.
+	Recovered bool `json:"recovered,omitempty"`
 }
 
 type WookMessageContextInfo struct {

@@ -418,6 +418,7 @@ func (s *Whatsmiau) handleMessageEvent(id string, instance *models.Instance, e *
 	}
 
 	messageData.InstanceId = instance.ID
+	messageData.Recovered = isRecoveredMessage(e)
 
 	dateTime := time.Unix(int64(messageData.MessageTimestamp), 0)
 	wookMessage := &WookEvent[WookMessageData]{
