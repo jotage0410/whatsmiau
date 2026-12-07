@@ -252,6 +252,7 @@ func (s *Whatsmiau) FindGroup(ctx context.Context, req *FindGroupRequest) (*Grou
 	if err != nil {
 		return nil, err
 	}
+	rememberGroupTimer(req.InstanceID, info.JID, info.DisappearingTimer)
 	resp := s.buildGroupInfoResponse(ctx, req.InstanceID, info, true)
 	return &resp, nil
 }
@@ -276,6 +277,7 @@ func (s *Whatsmiau) FetchAllGroups(ctx context.Context, req *FetchAllGroupsReque
 
 	out := make([]GroupInfoResponse, 0, len(groups))
 	for _, g := range groups {
+		rememberGroupTimer(req.InstanceID, g.JID, g.DisappearingTimer)
 		out = append(out, s.buildGroupInfoResponse(ctx, req.InstanceID, g, req.GetParticipants))
 	}
 	return out, nil
@@ -548,7 +550,11 @@ func (s *Whatsmiau) ToggleGroupEphemeral(ctx context.Context, req *ToggleEphemer
 	if !ok {
 		return whatsmeow.ErrClientIsNil
 	}
-	return client.SetDisappearingTimer(ctx, *req.GroupJID, time.Duration(req.Expiration)*time.Second, time.Time{})
+	if err := client.SetDisappearingTimer(ctx, *req.GroupJID, time.Duration(req.Expiration)*time.Second, time.Time{}); err != nil {
+		return err
+	}
+	rememberGroupTimer(req.InstanceID, *req.GroupJID, req.Expiration)
+	return nil
 }
 
 // ---------- LeaveGroup ----------

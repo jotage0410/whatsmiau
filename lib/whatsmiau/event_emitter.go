@@ -264,6 +264,9 @@ func (s *Whatsmiau) handleClient(id string, source *whatsmeow.Client) whatsmeow.
 			case *events.Disconnected, *events.ConnectFailure, *events.StreamReplaced:
 				stopNewsletterLiveUpdates(id)
 			}
+			// The disappearing-message timer is stamped on outgoing messages, so
+			// it is tracked whether or not the webhook wants group events.
+			rememberGroupTimerFromEvent(id, evt)
 			if env.Env.CallDebug {
 				if offer, ok := evt.(*events.CallOffer); ok {
 					s.debugCallOfferShape(id, offer.Data)
