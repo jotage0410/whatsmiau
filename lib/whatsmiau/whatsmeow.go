@@ -50,6 +50,9 @@ type Whatsmiau struct {
 	handlerSemaphore   chan struct{}
 	pendingSyncs       *xsync.Map[string, *pendingSyncWaiter]
 	syncLocks          *xsync.Map[string, *sync.Mutex]
+
+	// undecryptableSeen keeps messages.undecryptable to one webhook per message (the zero value works).
+	undecryptableSeen undecryptableDedupe
 }
 
 var instance *Whatsmiau
