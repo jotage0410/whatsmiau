@@ -33,6 +33,8 @@ type emitter struct {
 	url     string
 	headers map[string]string
 	data    any
+	// done, when set, is called exactly once with whether the webhook accepted the payload (2xx).
+	done func(delivered bool)
 }
 
 func (s *Whatsmiau) getInstance(id string) *models.Instance {
@@ -103,6 +105,11 @@ func (s *Whatsmiau) startEmitter() {
 }
 
 func (s *Whatsmiau) processEmit(event emitter) {
+	delivered := false
+	if event.done != nil {
+		defer func() { event.done(delivered) }()
+	}
+
 	data, thumbnailsOmitted, err := marshalWebhookPayload(event.data)
 	if err != nil {
 		zap.L().Error("failed to marshal event", zap.Error(err))
@@ -126,6 +133,7 @@ func (s *Whatsmiau) processEmit(event emitter) {
 
 		success, shouldRetry := s.doEmit(data, event.url, event.headers)
 		if success || !shouldRetry {
+			delivered = success
 			return
 		}
 
@@ -211,10 +219,19 @@ func (s *Whatsmiau) doEmit(data []byte, url string, headers map[string]string) (
 }
 
 func (s *Whatsmiau) emit(body any, webhook models.InstanceWebhook) {
+	s.emitTracked(body, webhook, nil)
+}
+
+// emitTracked queues body for the webhook and, when done is set, reports whether it was delivered.
+// Without a webhook URL nothing is sent, which is reported at once as not delivered.
+func (s *Whatsmiau) emitTracked(body any, webhook models.InstanceWebhook, done func(delivered bool)) {
 	if webhook.Url == "" {
+		if done != nil {
+			done(false)
+		}
 		return
 	}
-	s.emitter <- emitter{url: webhook.Url, headers: webhook.Headers, data: body}
+	s.emitter <- emitter{url: webhook.Url, headers: webhook.Headers, data: body, done: done}
 }
 
 func (s *Whatsmiau) Handle(id string) whatsmeow.EventHandler {
@@ -295,6 +312,8 @@ func (s *Whatsmiau) handleClient(id string, source *whatsmeow.Client) whatsmeow.
 			switch e := evt.(type) {
 			case *events.Message:
 				s.handleMessageEvent(id, instance, e, eventMap)
+			case *events.UndecryptableMessage:
+				s.handleUndecryptableMessageEvent(id, instance, e, eventMap)
 			case *events.Receipt:
 				s.handleReceiptEvent(id, instance, e, eventMap)
 			case *events.BusinessName:
@@ -425,6 +444,15 @@ func (s *Whatsmiau) handleMessageEvent(id string, instance *models.Instance, e *
 		return
 	}
 
+	// Only upserts are deduplicated, after every filter above, and a copy counts as handled only once the
+	// webhook accepted it (see recoveredDedupe). Edits and deletes are not deduplicated (a recovered edit
+	// may only decrypt on a later copy; repeating it is harmless).
+	dedupeKey, dedupe := s.recoveredDedupeKey(id, e)
+	if dedupe && s.recoveredSeen.wasDelivered(dedupeKey) {
+		zap.L().Debug("dropping duplicate recovered message", zap.String("instance", id), zap.String("message_id", string(e.Info.ID)))
+		return
+	}
+
 	messageData := s.convertEventMessage(id, instance, e)
 	if messageData == nil {
 		zap.L().Error("failed to convert event", zap.String("id", id), zap.String("type", fmt.Sprintf("%T", e)), zap.Any("raw", e))
@@ -432,6 +460,7 @@ func (s *Whatsmiau) handleMessageEvent(id string, instance *models.Instance, e *
 	}
 
 	messageData.InstanceId = instance.ID
+	messageData.Recovered = isRecoveredMessage(e)
 
 	dateTime := time.Unix(int64(messageData.MessageTimestamp), 0)
 	wookMessage := &WookEvent[WookMessageData]{
@@ -447,6 +476,14 @@ func (s *Whatsmiau) handleMessageEvent(id string, instance *models.Instance, e *
 		}
 	}
 
+	// A copy missing the media it should carry is sent but not offered, so the next copy may bring it.
+	if dedupe && !s.missingRequestedMedia(instance, e.Message, messageData.Message) {
+		webhook := instance.Webhook
+		s.recoveredSeen.offer(dedupeKey, func(done func(delivered bool)) {
+			s.emitTracked(wookMessage, webhook, done)
+		})
+		return
+	}
 	s.emit(wookMessage, instance.Webhook)
 }
 
