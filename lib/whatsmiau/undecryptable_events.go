@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/verbeux-ai/whatsmiau/models"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"go.uber.org/zap"
@@ -87,6 +88,14 @@ type undecryptableDedupe struct {
 	seen map[string]time.Time // key -> expiry
 }
 
+// has reports whether key was recorded and has not expired, without recording it.
+func (d *undecryptableDedupe) has(key string, now time.Time) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	expiry, ok := d.seen[key]
+	return ok && now.Before(expiry)
+}
+
 // first records key and reports whether it was not seen (or had expired).
 func (d *undecryptableDedupe) first(key string, now time.Time) bool {
 	d.mu.Lock()
@@ -127,14 +136,30 @@ func recoveredKey(instanceID string, info types.MessageInfo) string {
 	return instanceID + "|" + string(info.ID)
 }
 
-func (s *Whatsmiau) isDuplicateRecoveredMessage(instanceID string, e *events.Message) bool {
+func recoveredDedupeKey(instanceID string, e *events.Message) (string, bool) {
 	if !isRecoveredMessage(e) || e.Message == nil || isKeyDistributionOnly(e.Message) {
-		return false
+		return "", false
+	}
+	if e.Message.GetPollUpdateMessage() != nil {
+		return "", false
 	}
 	if sourceID := e.SourceWebMsg.GetKey().GetID(); sourceID != "" && types.MessageID(sourceID) != e.Info.ID {
+		return "", false
+	}
+	return recoveredKey(instanceID, e.Info), true
+}
+
+func (s *Whatsmiau) missingRequestedMedia(instance *models.Instance, m *waE2E.Message, raw *WookMessageRaw) bool {
+	if m == nil || raw == nil {
 		return false
 	}
-	return !s.recoveredSeen.first(recoveredKey(instanceID, e.Info), time.Now())
+	if m.GetImageMessage() == nil && m.GetAudioMessage() == nil && m.GetDocumentMessage() == nil &&
+		m.GetVideoMessage() == nil && m.GetStickerMessage() == nil && m.GetPtvMessage() == nil {
+		return false
+	}
+	wantBase64 := instance.Webhook.Base64 != nil && *instance.Webhook.Base64
+	wantURL := s.fileStorage != nil && shouldSaveMedia(instance)
+	return (wantBase64 && raw.Base64 == "") || (wantURL && raw.MediaURL == "")
 }
 
 // isRecoveredMessage tells a message that only arrived after this device asked for it again.

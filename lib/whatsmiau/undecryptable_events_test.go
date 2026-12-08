@@ -260,20 +260,22 @@ func TestMessagesNotRecoveredAreNeverDeduplicated(t *testing.T) {
 }
 
 func TestRecoveredDedupeIsPerInstanceAndIgnoresChatAddress(t *testing.T) {
-	service := undecryptableTestService()
 	lidCopy := recoveredTestMessage(1, "")
 	lidCopy.Info.Chat = types.NewJID("123456789012345", types.HiddenUserServer)
 	pnCopy := recoveredTestMessage(0, "REQ-1")
 	pnCopy.Info.Chat = types.NewJID("5511888888888", types.DefaultUserServer)
 
-	if service.isDuplicateRecoveredMessage("instance-1", lidCopy) {
-		t.Fatal("first recovered copy was treated as a duplicate")
+	lidKey, lidOK := recoveredDedupeKey("instance-1", lidCopy)
+	pnKey, pnOK := recoveredDedupeKey("instance-1", pnCopy)
+	otherKey, otherOK := recoveredDedupeKey("instance-2", pnCopy)
+	if !lidOK || !pnOK || !otherOK {
+		t.Fatal("recovered copies with content must be deduplicated")
 	}
-	if !service.isDuplicateRecoveredMessage("instance-1", pnCopy) {
-		t.Fatal("phone answer addressed by PN was not matched to the resend addressed by LID")
+	if lidKey != pnKey {
+		t.Fatalf("phone answer addressed by PN (%q) does not match the resend addressed by LID (%q)", pnKey, lidKey)
 	}
-	if service.isDuplicateRecoveredMessage("instance-2", pnCopy) {
-		t.Fatal("the same message ID on another instance was treated as a duplicate")
+	if otherKey == pnKey {
+		t.Fatal("the same message ID on another instance shares a dedupe key")
 	}
 }
 
@@ -344,6 +346,8 @@ func emittedEvents(service *Whatsmiau) []Wook {
 			case *WookEvent[WookMessageData]:
 				got = append(got, data.Event)
 			case *WookEvent[WookMessageEditData]:
+				got = append(got, data.Event)
+			case *WookEvent[WookMessageDeleteData]:
 				got = append(got, data.Event)
 			default:
 				got = append(got, Wook(fmt.Sprintf("%T", data)))
