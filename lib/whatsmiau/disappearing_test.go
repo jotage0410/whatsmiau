@@ -6,11 +6,16 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/puzpuzpuz/xsync/v4"
+	"github.com/verbeux-ai/whatsmiau/interfaces"
+	"github.com/verbeux-ai/whatsmiau/models"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -563,6 +568,164 @@ func TestGroupTimerFollowsGroupEvents(t *testing.T) {
 
 	if client.lookups != 0 {
 		t.Fatalf("lookups = %d, want events to keep the timer current", client.lookups)
+	}
+}
+
+// slowInstanceRepo holds the instance lookup of the first event handler until
+// the test releases it, the way a slow Redis would. Later lookups answer at
+// once.
+type slowInstanceRepo struct {
+	stubInstanceRepo
+	calls   atomic.Int32
+	asked   chan struct{}
+	release chan struct{}
+}
+
+func (r *slowInstanceRepo) List(_ context.Context, id string) ([]models.Instance, error) {
+	if r.calls.Add(1) == 1 {
+		r.asked <- struct{}{}
+		<-r.release
+	}
+	return []models.Instance{{ID: id}}, nil
+}
+
+func newEventTestInstance(repo interfaces.InstanceRepository) *Whatsmiau {
+	return &Whatsmiau{
+		clients:          xsync.NewMap[string, *whatsmeow.Client](),
+		instanceCache:    xsync.NewMap[string, models.Instance](),
+		handlerSemaphore: make(chan struct{}, 4),
+		repo:             repo,
+	}
+}
+
+// waitForHandlers waits until only the given number of event handlers is
+// still running.
+func waitForHandlers(t *testing.T, s *Whatsmiau, running int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(s.handlerSemaphore) != running {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %d event handlers, %d running", running, len(s.handlerSemaphore))
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestGroupTimerEventsApplyInTheOrderTheyArrive(t *testing.T) {
+	on := &events.GroupInfo{JID: timerGroup, Ephemeral: &types.GroupEphemeral{IsEphemeral: true, DisappearingTimer: day}}
+	off := &events.GroupInfo{JID: timerGroup, Ephemeral: &types.GroupEphemeral{IsEphemeral: false}}
+
+	for _, tc := range []struct {
+		name          string
+		first, second *events.GroupInfo
+		want          uint32
+	}{
+		{"turned on, then off", on, off, 0},
+		{"turned off, then on", off, on, day},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := timerInstance(t)
+			repo := &slowInstanceRepo{asked: make(chan struct{}, 1), release: make(chan struct{})}
+			s := newEventTestInstance(repo)
+			source := &whatsmeow.Client{}
+			s.clients.Store(id, source)
+			handle := s.handleClient(id, source)
+
+			// The handler of the first event is held before it reaches the
+			// rest of the dispatch, and the second one finishes first.
+			handle(tc.first)
+			waitFor(t, "the first handler to look the instance up", repo.asked)
+			handle(tc.second)
+			waitForHandlers(t, s, 1)
+			close(repo.release)
+			waitForHandlers(t, s, 0)
+
+			client := &fakeChat{timer: 7 * day}
+			if got := groupExpiration(context.Background(), id, client, timerGroup); got != tc.want {
+				t.Fatalf("expiration = %d, want %d from the last event", got, tc.want)
+			}
+			if client.lookups != 0 {
+				t.Fatalf("lookups = %d, want the events to set the timer", client.lookups)
+			}
+		})
+	}
+}
+
+func TestGroupTimerEventsOfAReplacedClientAreIgnored(t *testing.T) {
+	id := timerInstance(t)
+	s := newEventTestInstance(stubInstanceRepo{instances: []models.Instance{{ID: id}}})
+	replaced, current := &whatsmeow.Client{}, &whatsmeow.Client{}
+	s.clients.Store(id, current)
+
+	s.handleClient(id, replaced)(&events.GroupInfo{JID: timerGroup, Ephemeral: &types.GroupEphemeral{IsEphemeral: true, DisappearingTimer: day}})
+	waitForHandlers(t, s, 0)
+
+	if cached, ok := groupTimers.Load(groupTimerKey{instance: id, group: timerGroup}); ok {
+		t.Fatalf("a replaced client set the timer to %d", cached.seconds)
+	}
+}
+
+func TestARequestKeepsATimerLearnedWhileItWasInFlight(t *testing.T) {
+	id := timerInstance(t)
+	client := &fakeChat{timer: 7 * day}
+	expiration := func() uint32 { return groupExpiration(context.Background(), id, client, timerGroup) }
+
+	// Nothing else heard while in flight: the answer is remembered.
+	rememberGroupTimerAsOf(id, timerGroup, day, groupTimerMark())
+	if got := expiration(); got != day {
+		t.Fatalf("expiration = %d, want %d from the request", got, day)
+	}
+
+	// The timer is turned off while a request that still saw it on is in
+	// flight (a group listing, or the answer to turning it on).
+	mark := groupTimerMark()
+	rememberGroupTimerFromEvent(id, &events.GroupInfo{JID: timerGroup, Ephemeral: &types.GroupEphemeral{IsEphemeral: false}})
+	rememberGroupTimerAsOf(id, timerGroup, day, mark)
+	if got := expiration(); got != 0 {
+		t.Fatalf("expiration = %d, want 0 from the event received during the request", got)
+	}
+
+	// A request that starts after the event is newer.
+	rememberGroupTimerAsOf(id, timerGroup, 90*day, groupTimerMark())
+	if got := expiration(); got != 90*day {
+		t.Fatalf("expiration = %d, want %d from the later request", got, 90*day)
+	}
+
+	if client.lookups != 0 {
+		t.Fatalf("lookups = %d, want none", client.lookups)
+	}
+}
+
+// Only events, applied in the order they arrive, may set a timer without
+// checking what was learned in the meantime. Requests go through
+// rememberGroupTimerAsOf.
+func TestOnlyEventsSetTheTimerUnconditionally(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range parsed.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil || fn.Name.Name == "rememberGroupTimerFromEvent" {
+				continue
+			}
+			ast.Inspect(fn.Body, func(node ast.Node) bool {
+				if call, ok := node.(*ast.CallExpr); ok {
+					if name, ok := call.Fun.(*ast.Ident); ok && name.Name == "rememberGroupTimer" {
+						t.Errorf("%s: %s calls rememberGroupTimer; use rememberGroupTimerAsOf", file, fn.Name.Name)
+					}
+				}
+				return true
+			})
+		}
 	}
 }
 

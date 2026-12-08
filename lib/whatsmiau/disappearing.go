@@ -175,8 +175,32 @@ func rememberGroupTimer(instanceID string, group types.JID, seconds uint32) {
 		groupTimer{seconds: seconds, expiresAt: time.Now().Add(groupTimerTTL), revision: groupTimerRevision.Add(1)})
 }
 
+// groupTimerMark is taken before a request that reads or sets a group timer,
+// to tell afterwards whether the timer was learned again while it was in
+// flight.
+func groupTimerMark() uint64 {
+	return groupTimerRevision.Load()
+}
+
+// rememberGroupTimerAsOf remembers a timer that a request started at mark
+// returned or set. A timer learned after the mark, from an event or another
+// request, is newer than that answer and is kept.
+func rememberGroupTimerAsOf(instanceID string, group types.JID, seconds uint32, mark uint64) {
+	if group.Server != types.GroupServer {
+		return
+	}
+	groupTimers.Compute(groupTimerKey{instance: instanceID, group: group.ToNonAD()},
+		func(current groupTimer, loaded bool) (groupTimer, xsync.ComputeOp) {
+			if loaded && current.revision > mark {
+				return current, xsync.CancelOp
+			}
+			return groupTimer{seconds: seconds, expiresAt: time.Now().Add(groupTimerTTL), revision: groupTimerRevision.Add(1)}, xsync.UpdateOp
+		})
+}
+
 // rememberGroupTimerFromEvent keeps the timer current when someone changes it,
-// and learns it when the instance joins a group.
+// and learns it when the instance joins a group. It runs in the order the
+// events arrive (see handleClient), so the last event is the current timer.
 func rememberGroupTimerFromEvent(instanceID string, evt any) {
 	switch e := evt.(type) {
 	case *events.GroupInfo:
