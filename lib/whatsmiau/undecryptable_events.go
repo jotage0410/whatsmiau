@@ -130,25 +130,6 @@ func undecryptableKey(instanceID string, info types.MessageInfo) string {
 	return instanceID + "|" + info.Chat.ToNonAD().String() + "|" + string(info.ID)
 }
 
-// recoveredKey identifies a recovered message by instance and ID only: the phone's answer rebuilds the
-// chat from its own copy, which may use a different address (PN or LID) than the sender's resend.
-func recoveredKey(instanceID string, info types.MessageInfo) string {
-	return instanceID + "|" + string(info.ID)
-}
-
-func recoveredDedupeKey(instanceID string, e *events.Message) (string, bool) {
-	if !isRecoveredMessage(e) || e.Message == nil || isKeyDistributionOnly(e.Message) {
-		return "", false
-	}
-	if e.Message.GetPollUpdateMessage() != nil {
-		return "", false
-	}
-	if sourceID := e.SourceWebMsg.GetKey().GetID(); sourceID != "" && types.MessageID(sourceID) != e.Info.ID {
-		return "", false
-	}
-	return recoveredKey(instanceID, e.Info), true
-}
-
 func (s *Whatsmiau) missingRequestedMedia(instance *models.Instance, m *waE2E.Message, raw *WookMessageRaw) bool {
 	if m == nil || raw == nil {
 		return false

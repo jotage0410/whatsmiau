@@ -259,26 +259,6 @@ func TestMessagesNotRecoveredAreNeverDeduplicated(t *testing.T) {
 	}
 }
 
-func TestRecoveredDedupeIsPerInstanceAndIgnoresChatAddress(t *testing.T) {
-	lidCopy := recoveredTestMessage(1, "")
-	lidCopy.Info.Chat = types.NewJID("123456789012345", types.HiddenUserServer)
-	pnCopy := recoveredTestMessage(0, "REQ-1")
-	pnCopy.Info.Chat = types.NewJID("5511888888888", types.DefaultUserServer)
-
-	lidKey, lidOK := recoveredDedupeKey("instance-1", lidCopy)
-	pnKey, pnOK := recoveredDedupeKey("instance-1", pnCopy)
-	otherKey, otherOK := recoveredDedupeKey("instance-2", pnCopy)
-	if !lidOK || !pnOK || !otherOK {
-		t.Fatal("recovered copies with content must be deduplicated")
-	}
-	if lidKey != pnKey {
-		t.Fatalf("phone answer addressed by PN (%q) does not match the resend addressed by LID (%q)", pnKey, lidKey)
-	}
-	if otherKey == pnKey {
-		t.Fatal("the same message ID on another instance shares a dedupe key")
-	}
-}
-
 func TestRecoveredCopyWithoutContentDoesNotHideTheRealCopy(t *testing.T) {
 	instance := &models.Instance{ID: "instance-1", Webhook: models.InstanceWebhook{Url: "https://webhook.example", Events: []string{"MESSAGES_UPSERT"}}}
 	emptyAnswer := recoveredTestMessage(0, "REQ-1")

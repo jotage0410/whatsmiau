@@ -53,9 +53,8 @@ type Whatsmiau struct {
 
 	// undecryptableSeen keeps messages.undecryptable to one webhook per message (the zero value works).
 	undecryptableSeen undecryptableDedupe
-	// recoveredSeen drops the second copy of a recovered message: the sender's late resend and the
-	// phone's answer to a re-request can both arrive for the same ID (the zero value works).
-	recoveredSeen undecryptableDedupe
+	// recoveredSeen keeps a recovered message to one messages.upsert (see recoveredDedupe).
+	recoveredSeen recoveredDedupe
 }
 
 var instance *Whatsmiau
