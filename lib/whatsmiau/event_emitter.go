@@ -373,10 +373,6 @@ func (s *Whatsmiau) handleMessageEvent(id string, instance *models.Instance, e *
 	if statusFrame && !isStatusReaction(e) {
 		return
 	}
-	if s.isDuplicateRecoveredMessage(id, e) {
-		zap.L().Debug("dropping duplicate recovered message", zap.String("instance", id), zap.String("message_id", string(e.Info.ID)))
-		return
-	}
 
 	if e.Message != nil {
 		if pm := e.Message.GetProtocolMessage(); pm != nil {
@@ -393,6 +389,13 @@ func (s *Whatsmiau) handleMessageEvent(id string, instance *models.Instance, e *
 			s.handleMessageEditEvent(id, instance, e, eventMap)
 			return
 		}
+	}
+
+	// Only upserts are deduplicated: a recovered edit may fail to decrypt until the original message's
+	// secret arrives, so a later copy of it must still be handled. Repeating an edit or delete is harmless.
+	if s.isDuplicateRecoveredMessage(id, e) {
+		zap.L().Debug("dropping duplicate recovered message", zap.String("instance", id), zap.String("message_id", string(e.Info.ID)))
+		return
 	}
 
 	if instance.ReadMessages != nil && *instance.ReadMessages && !e.Info.IsFromMe && !statusFrame {
