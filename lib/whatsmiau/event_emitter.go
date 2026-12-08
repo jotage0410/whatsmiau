@@ -240,15 +240,6 @@ func (s *Whatsmiau) Handle(id string) whatsmeow.EventHandler {
 
 func (s *Whatsmiau) handleClient(id string, source *whatsmeow.Client) whatsmeow.EventHandler {
 	return func(evt any) {
-		// whatsmeow delivers the events of a client one at a time, in the order
-		// they arrive, but the handlers below run concurrently and can finish
-		// in any order. Timer changes are applied here, before the dispatch, so
-		// an older change never overwrites a newer one. The disappearing-message
-		// timer is stamped on outgoing messages, so it is tracked whether or not
-		// the webhook wants group events.
-		if s.isCurrentEventSource(id, source) {
-			rememberGroupTimerFromEvent(id, evt)
-		}
 		s.handlerSemaphore <- struct{}{}
 		go func() {
 			defer func() {
@@ -261,8 +252,11 @@ func (s *Whatsmiau) handleClient(id string, source *whatsmeow.Client) whatsmeow.
 				}
 				<-s.handlerSemaphore
 			}()
-			if !s.isCurrentEventSource(id, source) {
-				return
+			if source != nil {
+				current, ok := s.clients.Load(id)
+				if !ok || current != source {
+					return
+				}
 			}
 			instance := s.getInstanceCached(id)
 			if instance == nil {
@@ -364,16 +358,6 @@ func (s *Whatsmiau) handleClient(id string, source *whatsmeow.Client) whatsmeow.
 			}
 		}()
 	}
-}
-
-// isCurrentEventSource tells whether an event comes from the client the
-// instance runs on now. Events of a replaced or removed client are dropped.
-func (s *Whatsmiau) isCurrentEventSource(id string, source *whatsmeow.Client) bool {
-	if source == nil {
-		return true
-	}
-	current, ok := s.clients.Load(id)
-	return ok && current == source
 }
 
 func (s *Whatsmiau) handleClientLoggedOut(id string, source *whatsmeow.Client) {

@@ -105,7 +105,6 @@ func (s *Whatsmiau) storeClient(id string, client *whatsmeow.Client) {
 func (s *Whatsmiau) deleteClient(id string) {
 	s.removeCallClient(id)
 	s.clients.Delete(id)
-	forgetGroupTimers(id)
 }
 
 func LoadMiau(ctx context.Context, container *sqlstore.Container) {

@@ -248,12 +248,10 @@ func (s *Whatsmiau) FindGroup(ctx context.Context, req *FindGroupRequest) (*Grou
 		return nil, whatsmeow.ErrClientIsNil
 	}
 
-	mark := groupTimerMark()
 	info, err := client.GetGroupInfo(ctx, *req.GroupJID)
 	if err != nil {
 		return nil, err
 	}
-	rememberGroupTimerAsOf(req.InstanceID, info.JID, info.DisappearingTimer, mark)
 	resp := s.buildGroupInfoResponse(ctx, req.InstanceID, info, true)
 	return &resp, nil
 }
@@ -271,7 +269,6 @@ func (s *Whatsmiau) FetchAllGroups(ctx context.Context, req *FetchAllGroupsReque
 		return nil, whatsmeow.ErrClientIsNil
 	}
 
-	mark := groupTimerMark()
 	groups, err := client.GetJoinedGroups(ctx)
 	if err != nil {
 		return nil, err
@@ -279,7 +276,6 @@ func (s *Whatsmiau) FetchAllGroups(ctx context.Context, req *FetchAllGroupsReque
 
 	out := make([]GroupInfoResponse, 0, len(groups))
 	for _, g := range groups {
-		rememberGroupTimerAsOf(req.InstanceID, g.JID, g.DisappearingTimer, mark)
 		out = append(out, s.buildGroupInfoResponse(ctx, req.InstanceID, g, req.GetParticipants))
 	}
 	return out, nil
@@ -552,14 +548,7 @@ func (s *Whatsmiau) ToggleGroupEphemeral(ctx context.Context, req *ToggleEphemer
 	if !ok {
 		return whatsmeow.ErrClientIsNil
 	}
-	mark := groupTimerMark()
-	if err := client.SetDisappearingTimer(ctx, *req.GroupJID, time.Duration(req.Expiration)*time.Second, time.Time{}); err != nil {
-		return err
-	}
-	// The event of this change, or of a later one, may arrive before the
-	// answer: it is kept.
-	rememberGroupTimerAsOf(req.InstanceID, *req.GroupJID, req.Expiration, mark)
-	return nil
+	return client.SetDisappearingTimer(ctx, *req.GroupJID, time.Duration(req.Expiration)*time.Second, time.Time{})
 }
 
 // ---------- LeaveGroup ----------
