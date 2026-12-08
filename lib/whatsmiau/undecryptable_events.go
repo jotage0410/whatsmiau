@@ -121,6 +121,22 @@ func undecryptableKey(instanceID string, info types.MessageInfo) string {
 	return instanceID + "|" + info.Chat.ToNonAD().String() + "|" + string(info.ID)
 }
 
+// recoveredKey identifies a recovered message by instance and ID only: the phone's answer rebuilds the
+// chat from its own copy, which may use a different address (PN or LID) than the sender's resend.
+func recoveredKey(instanceID string, info types.MessageInfo) string {
+	return instanceID + "|" + string(info.ID)
+}
+
+func (s *Whatsmiau) isDuplicateRecoveredMessage(instanceID string, e *events.Message) bool {
+	if !isRecoveredMessage(e) || e.Message == nil || isKeyDistributionOnly(e.Message) {
+		return false
+	}
+	if sourceID := e.SourceWebMsg.GetKey().GetID(); sourceID != "" && types.MessageID(sourceID) != e.Info.ID {
+		return false
+	}
+	return !s.recoveredSeen.first(recoveredKey(instanceID, e.Info), time.Now())
+}
+
 // isRecoveredMessage tells a message that only arrived after this device asked for it again.
 func isRecoveredMessage(e *events.Message) bool {
 	return e != nil && (e.RetryCount > 0 || e.UnavailableRequestID != "")

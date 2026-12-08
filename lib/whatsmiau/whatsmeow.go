@@ -53,6 +53,9 @@ type Whatsmiau struct {
 
 	// undecryptableSeen keeps messages.undecryptable to one webhook per message (the zero value works).
 	undecryptableSeen undecryptableDedupe
+	// recoveredSeen drops the second copy of a recovered message: the sender's late resend and the
+	// phone's answer to a re-request can both arrive for the same ID (the zero value works).
+	recoveredSeen undecryptableDedupe
 }
 
 var instance *Whatsmiau
@@ -67,6 +70,8 @@ func newWhatsmeowClient(device *store.Device, logger waLog.Logger) *whatsmeow.Cl
 	// A temporary dial failure must not strand an already-paired session.
 	// Fresh QR/pairing attempts retain their existing timeout and cleanup flow.
 	client.InitialAutoReconnect = device.ID != nil && !device.Deleted
+	// Ask the phone for messages that arrive unavailable or fail to decrypt.
+	client.AutomaticMessageRerequestFromPhone = env.Env.MessageRerequestFromPhone
 	return client
 }
 

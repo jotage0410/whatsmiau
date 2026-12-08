@@ -9,9 +9,12 @@ import (
 	"github.com/puzpuzpuz/xsync/v4"
 	"github.com/verbeux-ai/whatsmiau/models"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 )
 
 func undecryptableTestService() *Whatsmiau {
@@ -196,6 +199,181 @@ func TestMessagesUpsertMarksRecoveredMessages(t *testing.T) {
 				}
 			case <-time.After(time.Second):
 				t.Fatal("expected messages.upsert")
+			}
+		})
+	}
+}
+
+func recoveredTestMessage(retryCount int, requestID types.MessageID) *events.Message {
+	conversation := "hello"
+	return &events.Message{
+		Info:                 undecryptableGroupEvent().Info,
+		Message:              &waE2E.Message{Conversation: &conversation},
+		RetryCount:           retryCount,
+		UnavailableRequestID: requestID,
+	}
+}
+
+func countUpserts(service *Whatsmiau) int {
+	count := 0
+	for {
+		select {
+		case <-service.emitter:
+			count++
+		case <-time.After(50 * time.Millisecond):
+			return count
+		}
+	}
+}
+
+func TestRecoveredMessageIsUpsertedOnce(t *testing.T) {
+	instance := &models.Instance{ID: "instance-1", Webhook: models.InstanceWebhook{Url: "https://webhook.example", Events: []string{"MESSAGES_UPSERT"}}}
+	cases := map[string][]*events.Message{
+		"sender resend, then phone answer": {recoveredTestMessage(1, ""), recoveredTestMessage(0, "REQ-1")},
+		"phone answer, then sender resend": {recoveredTestMessage(0, "REQ-1"), recoveredTestMessage(2, "")},
+		"two sender resends":               {recoveredTestMessage(1, ""), recoveredTestMessage(2, "")},
+	}
+	for name, copies := range cases {
+		t.Run(name, func(t *testing.T) {
+			service := undecryptableTestService()
+			service.emitter = make(chan emitter, 4)
+			for _, msg := range copies {
+				service.handleMessageEvent("instance-1", instance, msg, webhookEventMap(instance.Webhook.Events))
+			}
+			if got := countUpserts(service); got != 1 {
+				t.Fatalf("messages.upsert sent %d times, want 1", got)
+			}
+		})
+	}
+}
+
+func TestMessagesNotRecoveredAreNeverDeduplicated(t *testing.T) {
+	service := undecryptableTestService()
+	service.emitter = make(chan emitter, 4)
+	instance := &models.Instance{ID: "instance-1", Webhook: models.InstanceWebhook{Url: "https://webhook.example", Events: []string{"MESSAGES_UPSERT"}}}
+	for range 2 {
+		service.handleMessageEvent("instance-1", instance, recoveredTestMessage(0, ""), webhookEventMap(instance.Webhook.Events))
+	}
+	if got := countUpserts(service); got != 2 {
+		t.Fatalf("messages.upsert sent %d times, want 2 (normal delivery must keep its current behavior)", got)
+	}
+}
+
+func TestRecoveredDedupeIsPerInstanceAndIgnoresChatAddress(t *testing.T) {
+	service := undecryptableTestService()
+	lidCopy := recoveredTestMessage(1, "")
+	lidCopy.Info.Chat = types.NewJID("123456789012345", types.HiddenUserServer)
+	pnCopy := recoveredTestMessage(0, "REQ-1")
+	pnCopy.Info.Chat = types.NewJID("5511888888888", types.DefaultUserServer)
+
+	if service.isDuplicateRecoveredMessage("instance-1", lidCopy) {
+		t.Fatal("first recovered copy was treated as a duplicate")
+	}
+	if !service.isDuplicateRecoveredMessage("instance-1", pnCopy) {
+		t.Fatal("phone answer addressed by PN was not matched to the resend addressed by LID")
+	}
+	if service.isDuplicateRecoveredMessage("instance-2", pnCopy) {
+		t.Fatal("the same message ID on another instance was treated as a duplicate")
+	}
+}
+
+func TestRecoveredCopyWithoutContentDoesNotHideTheRealCopy(t *testing.T) {
+	instance := &models.Instance{ID: "instance-1", Webhook: models.InstanceWebhook{Url: "https://webhook.example", Events: []string{"MESSAGES_UPSERT"}}}
+	emptyAnswer := recoveredTestMessage(0, "REQ-1")
+	emptyAnswer.Message = nil
+	keyOnlyAnswer := recoveredTestMessage(0, "REQ-2")
+	keyOnlyAnswer.Message = &waE2E.Message{SenderKeyDistributionMessage: &waE2E.SenderKeyDistributionMessage{GroupID: proto.String("group")}}
+	cases := map[string]*events.Message{
+		"phone answer without message":        emptyAnswer,
+		"phone answer with only a sender key": keyOnlyAnswer,
+	}
+	for name, contentless := range cases {
+		t.Run(name, func(t *testing.T) {
+			service := undecryptableTestService()
+			service.emitter = make(chan emitter, 4)
+			service.handleMessageEvent("instance-1", instance, contentless, webhookEventMap(instance.Webhook.Events))
+			service.handleMessageEvent("instance-1", instance, recoveredTestMessage(1, ""), webhookEventMap(instance.Webhook.Events))
+			if got := countUpserts(service); got != 1 {
+				t.Fatalf("messages.upsert sent %d times, want 1 (the sender's resend must not be dropped)", got)
+			}
+		})
+	}
+}
+
+// recoveredEditFromPhone mimics whatsmeow's ParseWebMessage for an edit answered by the phone: Info.ID is
+// rewritten to the edited message's ID, while the edit's own ID stays in SourceWebMsg.
+func recoveredEditFromPhone(editedID, editID types.MessageID) *events.Message {
+	evt := recoveredTestMessage(0, "REQ-EDIT")
+	evt.Info.ID = editedID
+	evt.SourceWebMsg = &waWeb.WebMessageInfo{Key: &waCommon.MessageKey{ID: proto.String(string(editID))}}
+	return evt
+}
+
+func TestRecoveredEditIsNotMistakenForTheRecoveredOriginal(t *testing.T) {
+	instance := &models.Instance{ID: "instance-1", Webhook: models.InstanceWebhook{Url: "https://webhook.example", Events: []string{"MESSAGES_UPSERT"}}}
+	service := undecryptableTestService()
+	service.emitter = make(chan emitter, 4)
+	original := recoveredTestMessage(1, "")
+	service.handleMessageEvent("instance-1", instance, original, webhookEventMap(instance.Webhook.Events))
+	service.handleMessageEvent("instance-1", instance, recoveredEditFromPhone(original.Info.ID, "3EB0EDIT"), webhookEventMap(instance.Webhook.Events))
+	if got := countUpserts(service); got != 2 {
+		t.Fatalf("messages.upsert sent %d times, want 2 (original and its edit)", got)
+	}
+}
+
+// recoveredEditResend is the sender's resend of an edit: whatsmeow delivers it as a MESSAGE_EDIT protocol
+// message under the edit's own ID.
+func recoveredEditResend(editedID, editID types.MessageID) *events.Message {
+	evt := recoveredTestMessage(1, "")
+	evt.Info.ID = editID
+	text := "hello, edited"
+	evt.Message = &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+		Type:          waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+		Key:           &waCommon.MessageKey{ID: proto.String(string(editedID))},
+		EditedMessage: &waE2E.Message{Conversation: &text},
+	}}
+	return evt
+}
+
+func emittedEvents(service *Whatsmiau) []Wook {
+	var got []Wook
+	for {
+		select {
+		case emitted := <-service.emitter:
+			switch data := emitted.data.(type) {
+			case *WookEvent[WookMessageData]:
+				got = append(got, data.Event)
+			case *WookEvent[WookMessageEditData]:
+				got = append(got, data.Event)
+			default:
+				got = append(got, Wook(fmt.Sprintf("%T", data)))
+			}
+		case <-time.After(50 * time.Millisecond):
+			return got
+		}
+	}
+}
+
+func TestRecoveredEditFromPhoneDoesNotHideTheSendersEdit(t *testing.T) {
+	cases := map[string]struct {
+		events []string
+		want   []Wook
+	}{
+		"only MESSAGES_EDITED":                {[]string{"MESSAGES_EDITED"}, []Wook{WookMessagesEdited}},
+		"MESSAGES_UPSERT and MESSAGES_EDITED": {[]string{"MESSAGES_UPSERT", "MESSAGES_EDITED"}, []Wook{WookMessagesUpsert, WookMessagesEdited}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			service := undecryptableTestService()
+			service.emitter = make(chan emitter, 4)
+			instance := &models.Instance{ID: "instance-1", Webhook: models.InstanceWebhook{Url: "https://webhook.example", Events: tc.events}}
+			eventMap := webhookEventMap(instance.Webhook.Events)
+			// The phone answers first; the sender's resend of the same edit arrives later.
+			service.handleMessageEvent("instance-1", instance, recoveredEditFromPhone("3EB0UNREADABLE", "3EB0EDIT"), eventMap)
+			service.handleMessageEvent("instance-1", instance, recoveredEditResend("3EB0UNREADABLE", "3EB0EDIT"), eventMap)
+			got := emittedEvents(service)
+			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Fatalf("emitted %v, want %v", got, tc.want)
 			}
 		})
 	}

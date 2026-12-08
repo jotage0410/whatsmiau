@@ -373,6 +373,10 @@ func (s *Whatsmiau) handleMessageEvent(id string, instance *models.Instance, e *
 	if statusFrame && !isStatusReaction(e) {
 		return
 	}
+	if s.isDuplicateRecoveredMessage(id, e) {
+		zap.L().Debug("dropping duplicate recovered message", zap.String("instance", id), zap.String("message_id", string(e.Info.ID)))
+		return
+	}
 
 	if e.Message != nil {
 		if pm := e.Message.GetProtocolMessage(); pm != nil {
