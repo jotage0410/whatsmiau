@@ -51,6 +51,8 @@ type WookMessageData struct {
 	// receipt to the sender (RetryCount) or an unavailable-message request to the phone. The same ID
 	// may have been reported earlier as messages.undecryptable.
 	Recovered bool `json:"recovered,omitempty"`
+	// IsSpoiler is true when the sender hid the content behind a spoiler; message carries it unhidden.
+	IsSpoiler bool `json:"isSpoiler,omitempty"`
 }
 
 type WookMessageContextInfo struct {
