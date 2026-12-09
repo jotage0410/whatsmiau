@@ -11,6 +11,8 @@ type CreateCommunitySubGroupRequest struct {
 	Subject      string   `json:"subject" validate:"required,min=1,max=100"`
 	ParentJid    string   `json:"parentJid" validate:"required"`
 	Participants []string `json:"participants" validate:"omitempty,dive,required"`
+	// Who can share recent message history with new members: all_member_share (default) or admin_share.
+	MemberShareHistoryMode string `json:"memberShareHistoryMode,omitempty" validate:"omitempty,oneof=all_member_share admin_share" enums:"all_member_share,admin_share"`
 }
 
 type CommunityLinkGroupRequest struct {
