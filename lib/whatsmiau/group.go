@@ -116,11 +116,13 @@ type CreateGroupRequest struct {
 	MemberShareHistoryMode string
 }
 
-// memberShareHistoryMode maps the API value to whatsmeow's; empty means all_member_share,
-// the WhatsApp default.
+// memberShareHistoryMode maps the API value to whatsmeow's. Empty stays empty, so whatsmeow
+// applies its own default (all_member_share).
 func memberShareHistoryMode(mode string) (types.GroupMemberShareGroupHistoryMode, error) {
 	switch mode {
-	case "", string(types.GroupMemberShareGroupHistoryModeAllMember):
+	case "":
+		return "", nil
+	case string(types.GroupMemberShareGroupHistoryModeAllMember):
 		return types.GroupMemberShareGroupHistoryModeAllMember, nil
 	case string(types.GroupMemberShareGroupHistoryModeAdmin):
 		return types.GroupMemberShareGroupHistoryModeAdmin, nil

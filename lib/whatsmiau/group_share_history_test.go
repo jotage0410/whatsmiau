@@ -15,7 +15,8 @@ func TestMemberShareHistoryMode(t *testing.T) {
 		in   string
 		want types.GroupMemberShareGroupHistoryMode
 	}{
-		{"", types.GroupMemberShareGroupHistoryModeAllMember},
+		// Omitted: whatsmeow fills in its default (all_member_share).
+		{"", ""},
 		{"all_member_share", types.GroupMemberShareGroupHistoryModeAllMember},
 		{"admin_share", types.GroupMemberShareGroupHistoryModeAdmin},
 	}
@@ -44,8 +45,8 @@ func TestCreateGroupReq(t *testing.T) {
 		t.Fatalf("group request must not be linked or a community: %+v", group)
 	}
 
-	sub := createGroupReq("Sub", participants, &parent, types.GroupMemberShareGroupHistoryModeAllMember)
-	if sub.LinkedParentJID != parent || sub.MemberShareGroupHistoryMode != types.GroupMemberShareGroupHistoryModeAllMember || sub.IsParent {
+	sub := createGroupReq("Sub", participants, &parent, "")
+	if sub.LinkedParentJID != parent || sub.MemberShareGroupHistoryMode != "" || sub.IsParent {
 		t.Fatalf("unexpected sub group request: %+v", sub)
 	}
 }
