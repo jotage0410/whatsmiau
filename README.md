@@ -123,7 +123,7 @@ The application is configured using environment variables. The following variabl
 | `EMITTER_BUFFER_SIZE` | The emitter buffer size. | `2048` |
 | `EMITTER_WORKERS` | The number of emitter workers. | `50` |
 | `HANDLER_SEMAPHORE_SIZE` | The handler semaphore size. | `512` |
-| `MESSAGE_REREQUEST_FROM_PHONE` | Asks the linked phone for messages that failed to decrypt (after waiting 5s for the sender's resend), so they can arrive later as `recovered`. From whatsmeow v1.4.0 on, it also covers messages that arrive unavailable; before that, those are always requested. | `true` |
+| `MESSAGE_REREQUEST_FROM_PHONE` | Asks the linked phone for messages that failed to decrypt (after waiting 5s for the sender's resend), so they can arrive later as `recovered`. It also covers messages that arrive unavailable. | `true` |
 | `PROXY_ADDRESSES` | A comma-separated list of proxy addresses. Example: `SOCKS5://user:pass@host:port,HTTP://host:port` | `` |
 | `PROXY_STRATEGY` | The strategy to use when selecting a proxy from the list (`RANDOM`). | `RANDOM` |
 | `PROXY_NO_MEDIA` | If set to `true`, media will not be sent through the proxy. | `false` |
@@ -339,7 +339,7 @@ Webhook configuration and webhook payloads use different event identifiers to pr
 
 | Configuration value | Payload `event` value | Description |
 |---------------------|-----------------------|-------------|
-| `MESSAGES_UPSERT` | `messages.upsert` | Triggered when a new message is received. |
+| `MESSAGES_UPSERT` | `messages.upsert` | Triggered when a new message is received. A message the sender hid behind a spoiler arrives with its content and `isSpoiler: true`. |
 | `MESSAGES_UPDATE` | `messages.update` | Triggered when a message status changes, such as a read receipt. |
 | `MESSAGES_DELETE` | `messages.delete` | Triggered when a message is deleted for everyone. |
 | `MESSAGES_EDITED` | `messages.edited` | Triggered when a message is edited; carries the original message key and the new content. Edited messages are delivered exclusively through this event. |

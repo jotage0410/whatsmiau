@@ -6,6 +6,8 @@ type CreateGroupRequest struct {
 	Description         string   `json:"description,omitempty"`
 	Participants        []string `json:"participants" validate:"omitempty,dive,required"`
 	PromoteParticipants bool     `json:"promoteParticipants,omitempty"`
+	// Who can share recent message history with new members: all_member_share (default) or admin_share.
+	MemberShareHistoryMode string `json:"memberShareHistoryMode,omitempty" validate:"omitempty,oneof=all_member_share admin_share" enums:"all_member_share,admin_share"`
 }
 
 type GroupSubjectRequest struct {

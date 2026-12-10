@@ -1615,6 +1615,7 @@ func (s *Whatsmiau) convertEventMessage(id string, instance *models.Instance, ev
 		InstanceId:       id,
 		Source:           "whatsapp",
 		PollUpdates:      pollUpdates,
+		IsSpoiler:        e.IsSpoiler,
 	}
 }
 
